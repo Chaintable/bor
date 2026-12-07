@@ -98,6 +98,7 @@ var pdbExemptMethods = map[string]pdbExemptCategory{
 	// the underlying StateDB; PDB is per-tx and recycled, not committed.
 	"Commit":                catLifecycle,
 	"CommitWithUpdate":      catLifecycle,
+	"SetOnCommitLogger":     catLifecycle, // Observes the committed block state after workers settle.
 	"IntermediateRoot":      catLifecycle,
 	"StartPrefetcher":       catLifecycle,
 	"StopPrefetcher":        catLifecycle,
@@ -136,6 +137,7 @@ var pdbExemptMethods = map[string]pdbExemptCategory{
 	"DumpToCollector": catDebug,
 	"RawDump":         catDebug,
 	"IterativeDump":   catDebug,
+	"StateDiff":       catDebug, // The writer RPC reads the aggregate diff after block replay.
 }
 
 // TestPDBMethodParity fails when *StateDB grows an exported method that

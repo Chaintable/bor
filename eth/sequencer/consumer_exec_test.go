@@ -169,7 +169,7 @@ func sealedFromEnv(t *testing.T, s *session) *types.Header {
 	header.Difficulty = big.NewInt(1)
 	body := &types.Body{Transactions: append(types.Transactions(nil), env.txs...)}
 	assembled, _, _, err := s.consumer.chain.Engine().FinalizeAndAssemble(
-		s.consumer.chain, header, env.statedb.Copy(), body, cloneReceipts(env.receipts),
+		s.consumer.chain, header, env.statedb.Copy(), body, cloneReceipts(env.receipts), nil,
 	)
 	if err != nil {
 		t.Fatalf("finalize test seal: %v", err)

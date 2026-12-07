@@ -33,7 +33,7 @@ func precomputedSeal(t *testing.T, chain *core.BlockChain, env *blockEnv) *types
 	header := types.CopyHeader(env.header)
 	header.Difficulty = big.NewInt(1)
 	body := &types.Body{Transactions: append(types.Transactions(nil), env.txs...)}
-	assembled, _, _, err := chain.Engine().FinalizeAndAssemble(chain, header, env.statedb.Copy(), body, cloneReceipts(env.receipts))
+	assembled, _, _, err := chain.Engine().FinalizeAndAssemble(chain, header, env.statedb.Copy(), body, cloneReceipts(env.receipts), nil)
 	if err != nil {
 		t.Fatalf("finalize test seal: %v", err)
 	}

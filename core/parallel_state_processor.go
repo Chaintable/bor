@@ -513,7 +513,7 @@ func (p *ParallelStateProcessor) Process(block *types.Block, statedb *state.Stat
 	// Finalize the block, applying any consensus engine specific extras (e.g. block rewards), apply
 	// state sync event (if any), and append the receipt.
 	receiptsCountBeforeFinalize := len(receipts)
-	receipts, err = p.chain.Engine().Finalize(p.bc.hc, header, statedb, block.Body(), receipts)
+	receipts, err = p.chain.Engine().Finalize(p.bc.hc, header, statedb, block.Body(), receipts, cfg.Tracer)
 	if err != nil {
 		return nil, err
 	}
@@ -1231,7 +1231,7 @@ func (p *V2StateProcessor) finalizeV2Block(block *types.Block, statedb *state.St
 	tProcess, tSetup, tCopy, tExec time.Time,
 ) (*ProcessResult, error) {
 	receiptsCountBeforeFinalize := len(result.Receipts)
-	receipts, err := p.chain.Engine().Finalize(p.chain, header, statedb, block.Body(), result.Receipts)
+	receipts, err := p.chain.Engine().Finalize(p.chain, header, statedb, block.Body(), result.Receipts, nil)
 	if err != nil {
 		return nil, err
 	}

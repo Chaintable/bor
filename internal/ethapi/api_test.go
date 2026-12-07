@@ -5875,7 +5875,7 @@ type simFinalizingEngine struct {
 
 func (e *simFinalizingEngine) FinalizeAndAssembleForSimulation(chain consensus.ChainHeaderReader, header *types.Header, state *state.StateDB, body *types.Body, receipts []*types.Receipt) (*types.Block, []*types.Receipt, time.Duration, error) {
 	e.simFinalized = true
-	return e.Engine.FinalizeAndAssemble(chain, header, state, body, receipts)
+	return e.Engine.FinalizeAndAssemble(chain, header, state, body, receipts, nil)
 }
 
 func TestSimulateV1DispatchesSimulationFinalize(t *testing.T) {

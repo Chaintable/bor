@@ -47,7 +47,7 @@ func finalizableEnv(t *testing.T) (*execHarness, *blockEnv, *types.Header) {
 	header := types.CopyHeader(env.header)
 	header.Difficulty = h.chain.Engine().CalcDifficulty(h.chain, header.Time, parent)
 	body := &types.Body{Transactions: append(types.Transactions(nil), env.txs...)}
-	assembled, _, _, err := h.chain.Engine().FinalizeAndAssemble(h.chain, header, env.statedb.Copy(), body, cloneReceipts(env.receipts))
+	assembled, _, _, err := h.chain.Engine().FinalizeAndAssemble(h.chain, header, env.statedb.Copy(), body, cloneReceipts(env.receipts), nil)
 	if err != nil {
 		t.Fatalf("prepare finalized header: %v", err)
 	}

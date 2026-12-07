@@ -96,7 +96,7 @@ func TestCommitStates_StateSyncGasBudget(t *testing.T) {
 			statedb := newStateDBForTest(t, genesis.Root)
 			h := &types.Header{Number: big.NewInt(16), ParentHash: genesis.Hash(), Time: uint64(now.Unix())}
 
-			result, err := b.CommitStates(statedb, h, statefull.ChainContext{Chain: hc, Bor: b})
+			result, err := b.CommitStates(statedb, h, statefull.ChainContext{Chain: hc, Bor: b}, nil)
 			require.NoError(t, err)
 			// CommitStates must return exactly the contiguous prefix admitted by the budget.
 			require.Len(t, result, tc.want)
@@ -187,7 +187,7 @@ func TestCommitStates_FetchesPagesOnlyWhileAdmitting(t *testing.T) {
 			statedb := newStateDBForTest(t, genesis.Root)
 			h := &types.Header{Number: big.NewInt(16), ParentHash: genesis.Hash(), Time: uint64(now.Unix())}
 
-			result, err := b.CommitStates(statedb, h, statefull.ChainContext{Chain: hc, Bor: b})
+			result, err := b.CommitStates(statedb, h, statefull.ChainContext{Chain: hc, Bor: b}, nil)
 			require.Equal(t, tc.failFromID != 0, err != nil, "err: %v", err)
 			require.Len(t, result, tc.wantRecords)
 			require.Equal(t, tc.wantFetches, fetches)
@@ -294,7 +294,7 @@ func TestCommitStates_LogsWhyItStopped(t *testing.T) {
 			genesis := hc.GetHeaderByNumber(0)
 			h := &types.Header{Number: big.NewInt(16), ParentHash: genesis.Hash(), Time: uint64(now.Unix())}
 
-			_, err := b.CommitStates(newStateDBForTest(t, genesis.Root), h, statefull.ChainContext{Chain: hc, Bor: b})
+			_, err := b.CommitStates(newStateDBForTest(t, genesis.Root), h, statefull.ChainContext{Chain: hc, Bor: b}, nil)
 			require.Equal(t, tc.failFrom != 0, err != nil, "err: %v", err)
 
 			capture.mu.Lock()
@@ -334,7 +334,7 @@ func TestCommitStates_CommitErrorFailsBlock(t *testing.T) {
 	genesis := hc.GetHeaderByNumber(0)
 	h := &types.Header{Number: big.NewInt(16), ParentHash: genesis.Hash(), Time: uint64(now.Unix())}
 
-	result, err := b.CommitStates(newStateDBForTest(t, genesis.Root), h, statefull.ChainContext{Chain: hc, Bor: b})
+	result, err := b.CommitStates(newStateDBForTest(t, genesis.Root), h, statefull.ChainContext{Chain: hc, Bor: b}, nil)
 	require.Error(t, err)
 	require.Nil(t, result)
 }
@@ -447,7 +447,7 @@ func TestCommitStates_StateSyncContextPreparation(t *testing.T) {
 			trackedState := &prepareTrackingState{StateDB: statedb}
 			header := &types.Header{Number: big.NewInt(16), ParentHash: genesis.Hash(), Time: uint64(now.Unix())}
 
-			result, err := b.CommitStates(trackedState, header, chainContext)
+			result, err := b.CommitStates(trackedState, header, chainContext, nil)
 			require.NoError(t, err)
 			// Each included record executes exactly once and each eligible execution
 			// receives exactly one Prepare call.
