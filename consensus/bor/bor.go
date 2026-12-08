@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ethereum/go-ethereum/eth/tracers/live"
 	lru "github.com/hashicorp/golang-lru"
 	"github.com/holiman/uint256"
 	"golang.org/x/crypto/sha3"
@@ -1243,7 +1244,7 @@ func (c *Bor) Prepare(chain consensus.ChainHeaderReader, header *types.Header, w
 
 // Finalize implements consensus.Engine, ensuring no uncles are set, nor block
 // rewards given.
-func (c *Bor) Finalize(chain consensus.ChainHeaderReader, header *types.Header, wrappedState vm.StateDB, body *types.Body, receipts []*types.Receipt) ([]*types.Receipt, error) {
+func (c *Bor) Finalize(chain consensus.ChainHeaderReader, header *types.Header, wrappedState vm.StateDB, body *types.Body, receipts []*types.Receipt, tracer *tracing.Hooks) ([]*types.Receipt, error) {
 	// Reject the block if it has withdrawals or requests
 	if body.Withdrawals != nil || header.WithdrawalsHash != nil {
 		return nil, consensus.ErrUnexpectedWithdrawals
@@ -1269,7 +1270,7 @@ func (c *Bor) Finalize(chain consensus.ChainHeaderReader, header *types.Header, 
 
 		if c.HeimdallClient != nil {
 			// commit states
-			stateSyncData, err = c.CommitStates(wrappedState, header, cx)
+			stateSyncData, err = c.CommitStates(wrappedState, header, cx, tracer)
 			if err != nil {
 				return nil, fmt.Errorf("%w: error while committing states: %w", core.ErrStateSyncProcessing, err)
 			}
@@ -1402,8 +1403,8 @@ func (c *Bor) changeContractCodeIfNeeded(headerNumber uint64, state vm.StateDB) 
 
 // FinalizeAndAssemble implements consensus.Engine, ensuring no uncles are set,
 // nor block rewards given, and returns the final block.
-func (c *Bor) FinalizeAndAssemble(chain consensus.ChainHeaderReader, header *types.Header, state *state.StateDB, body *types.Body, receipts []*types.Receipt) (*types.Block, []*types.Receipt, time.Duration, error) {
-	return c.finalizeAndAssemble(chain, header, state, body, receipts, false)
+func (c *Bor) FinalizeAndAssemble(chain consensus.ChainHeaderReader, header *types.Header, state *state.StateDB, body *types.Body, receipts []*types.Receipt, tracer *tracing.Hooks) (*types.Block, []*types.Receipt, time.Duration, error) {
+	return c.finalizeAndAssemble(chain, header, state, body, receipts, tracer, false)
 }
 
 // FinalizeAndAssembleForSimulation is FinalizeAndAssemble for simulated blocks
@@ -1414,10 +1415,10 @@ func (c *Bor) FinalizeAndAssemble(chain consensus.ChainHeaderReader, header *typ
 // skipped data is external Heimdall input that cannot be known for a future
 // block anyway.
 func (c *Bor) FinalizeAndAssembleForSimulation(chain consensus.ChainHeaderReader, header *types.Header, state *state.StateDB, body *types.Body, receipts []*types.Receipt) (*types.Block, []*types.Receipt, time.Duration, error) {
-	return c.finalizeAndAssemble(chain, header, state, body, receipts, true)
+	return c.finalizeAndAssemble(chain, header, state, body, receipts, nil, true)
 }
 
-func (c *Bor) finalizeAndAssemble(chain consensus.ChainHeaderReader, header *types.Header, state *state.StateDB, body *types.Body, receipts []*types.Receipt, simulated bool) (*types.Block, []*types.Receipt, time.Duration, error) {
+func (c *Bor) finalizeAndAssemble(chain consensus.ChainHeaderReader, header *types.Header, state *state.StateDB, body *types.Body, receipts []*types.Receipt, tracer *tracing.Hooks, simulated bool) (*types.Block, []*types.Receipt, time.Duration, error) {
 	headerNumber := header.Number.Uint64()
 	if body.Withdrawals != nil || header.WithdrawalsHash != nil {
 		return nil, nil, 0, consensus.ErrUnexpectedWithdrawals
@@ -1432,7 +1433,7 @@ func (c *Bor) finalizeAndAssemble(chain consensus.ChainHeaderReader, header *typ
 	)
 
 	if !simulated && IsSprintStart(headerNumber, c.config.CalculateSprint(headerNumber)) {
-		stateSyncData, err = c.commitSprintWork(chain, header, state)
+		stateSyncData, err = c.commitSprintWork(chain, header, state, tracer)
 		if err != nil {
 			return nil, nil, 0, err
 		}
@@ -1492,7 +1493,7 @@ func (c *Bor) FinalizeForPipeline(chain consensus.ChainHeaderReader, header *typ
 	)
 
 	if IsSprintStart(headerNumber, c.config.CalculateSprint(headerNumber)) {
-		stateSyncData, err = c.commitSprintWork(chain, header, statedb)
+		stateSyncData, err = c.commitSprintWork(chain, header, statedb, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -1535,7 +1536,7 @@ func (c *Bor) AssembleBlock(chain consensus.ChainHeaderReader, header *types.Hea
 
 // commitSprintWork commits the span (pre-Rio) and state-sync data at a
 // sprint-start block during block assembly.
-func (c *Bor) commitSprintWork(chain consensus.ChainHeaderReader, header *types.Header, state *state.StateDB) ([]*types.StateSyncData, error) {
+func (c *Bor) commitSprintWork(chain consensus.ChainHeaderReader, header *types.Header, state *state.StateDB, tracer *tracing.Hooks) ([]*types.StateSyncData, error) {
 	borStart := time.Now()
 	cx := statefull.ChainContext{Chain: chain, Bor: c}
 
@@ -1552,7 +1553,7 @@ func (c *Bor) commitSprintWork(chain consensus.ChainHeaderReader, header *types.
 	if c.HeimdallClient != nil {
 		// commit states
 		var err error
-		stateSyncData, err = c.CommitStates(state, header, cx)
+		stateSyncData, err = c.CommitStates(state, header, cx, tracer)
 		if err != nil {
 			log.Error("Error while committing states", "error", err)
 			return nil, err
@@ -2018,7 +2019,8 @@ func (c *Bor) CommitStates(
 	state vm.StateDB,
 	header *types.Header,
 	chain statefull.ChainContext,
-) ([]*types.StateSyncData, error) {
+	tracer *tracing.Hooks,
+) (syncs []*types.StateSyncData, err error) {
 	fetchStart := time.Now()
 	number := header.Number.Uint64()
 
@@ -2036,7 +2038,6 @@ func (c *Bor) CommitStates(
 		lastStateIDBig *big.Int
 		from           uint64
 		to             time.Time
-		err            error
 	)
 
 	if c.config.IsIndore(header.Number) {
@@ -2107,6 +2108,15 @@ func (c *Bor) CommitStates(
 		stateSyncs:    make([]*types.StateSyncData, 0),
 	}
 
+	if tracer != nil {
+		batch.vmConfig.Tracer = tracer
+	}
+	defer func() {
+		if batch.legacyReceipt != nil {
+			batch.vmConfig.Tracer.OnTxEnd(batch.legacyReceipt, err)
+		}
+	}()
+
 	var (
 		fetched     int
 		processTime time.Duration
@@ -2166,10 +2176,11 @@ type stateSyncBatch struct {
 	enforceBytes  bool
 	enforceGas    bool
 
-	lastStateID uint64
-	totalGas    uint64
-	totalBytes  uint64
-	stateSyncs  []*types.StateSyncData
+	lastStateID   uint64
+	totalGas      uint64
+	totalBytes    uint64
+	stateSyncs    []*types.StateSyncData
+	legacyReceipt *types.Receipt
 	// stopped is set once the block refuses a record, on an invalid record or a
 	// full budget; nothing after it can be committed in this block.
 	stopped bool
@@ -2197,6 +2208,13 @@ func (c *Bor) commitStateSyncPage(batch *stateSyncBatch, eventRecords []*clerk.E
 			return nil
 		}
 
+		// A pre-Madhugiri block has one synthetic transaction across all admitted pages.
+		if hooks := batch.vmConfig.Tracer; len(batch.stateSyncs) == 0 && hooks != nil && hooks.OnBorTxStart != nil && !c.config.IsMadhugiri(batch.header.Number) {
+			hash := types.GetDerivedBorTxHash(types.BorReceiptKey(number, batch.header.Hash()))
+			batch.vmConfig.Tracer = live.NewBorStateSyncTxnTracer(hooks, batch.stateReceiver)
+			batch.vmConfig.Tracer.OnBorTxStart(hash)
+			batch.legacyReceipt = &types.Receipt{Status: types.ReceiptStatusSuccessful, TxHash: hash}
+		}
 		batch.stateSyncs = append(batch.stateSyncs, &types.StateSyncData{
 			ID:       eventRecord.ID,
 			Contract: eventRecord.Contract,

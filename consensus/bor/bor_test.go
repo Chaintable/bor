@@ -284,7 +284,7 @@ func TestGenesisContractChange(t *testing.T) {
 			ParentHash: root,
 			Number:     big.NewInt(num),
 		}
-		_, err = b.Finalize(chain.HeaderChain(), h, statedb, &types.Body{Withdrawals: nil, Transactions: nil, Uncles: nil}, nil)
+		_, err = b.Finalize(chain.HeaderChain(), h, statedb, &types.Body{Withdrawals: nil, Transactions: nil, Uncles: nil}, nil, nil)
 		require.NoError(t, err)
 
 		// write state to database
@@ -1224,6 +1224,7 @@ func TestFinalizeAndAssembleReturnsCommitTime(t *testing.T) {
 			statedb,
 			&types.Body{Transactions: nil, Uncles: nil},
 			nil,
+			nil,
 		)
 
 		require.NoError(t, err)
@@ -1250,6 +1251,7 @@ func TestFinalizeAndAssembleReturnsCommitTime(t *testing.T) {
 				Withdrawals:  []*types.Withdrawal{{Validator: 1, Address: addr1, Amount: 100}},
 			},
 			nil,
+			nil,
 		)
 
 		require.Error(t, err)
@@ -1273,6 +1275,7 @@ func TestFinalizeAndAssembleReturnsCommitTime(t *testing.T) {
 			header,
 			statedb,
 			&types.Body{Transactions: nil, Uncles: nil},
+			nil,
 			nil,
 		)
 
@@ -1298,6 +1301,7 @@ func TestFinalizeAndAssembleReturnsCommitTime(t *testing.T) {
 			statedb,
 			&types.Body{Transactions: nil, Uncles: nil},
 			nil,
+			nil,
 		)
 
 		require.Error(t, err)
@@ -1321,6 +1325,7 @@ func TestFinalizeAndAssembleReturnsCommitTime(t *testing.T) {
 			header,
 			statedb,
 			&types.Body{Transactions: nil, Uncles: nil},
+			nil,
 			nil,
 		)
 
@@ -1349,6 +1354,7 @@ func TestFinalizeAndAssembleReturnsCommitTime(t *testing.T) {
 			statedb,
 			&types.Body{Transactions: nil, Uncles: nil},
 			inputReceipts,
+			nil,
 		)
 
 		require.NoError(t, err)
@@ -1390,6 +1396,7 @@ func TestFinalizeAndAssembleReturnsCommitTime(t *testing.T) {
 			stateDatabase,
 			&types.Body{Transactions: nil, Uncles: nil},
 			nil,
+			nil,
 		)
 
 		require.Error(t, finalizeErr)
@@ -1429,6 +1436,7 @@ func TestFinalizeAndAssembleReturnsCommitTime(t *testing.T) {
 			stateObj,
 			&types.Body{Transactions: nil, Uncles: nil},
 			nil,
+			nil,
 		)
 
 		require.Error(t, executionErr)
@@ -1466,6 +1474,7 @@ func TestFinalizeAndAssembleReturnsCommitTime(t *testing.T) {
 			headerObj,
 			stateDatabase,
 			&types.Body{Transactions: nil, Uncles: nil},
+			nil,
 			nil,
 		)
 
@@ -2397,7 +2406,7 @@ func TestFinalize_WithdrawalsRejection(t *testing.T) {
 	statedb := newStateDBForTest(t, genesis.Root)
 
 	body := &types.Body{Withdrawals: []*types.Withdrawal{{Validator: 1}}}
-	result, err := b.Finalize(chain.HeaderChain(), h, statedb, body, nil)
+	result, err := b.Finalize(chain.HeaderChain(), h, statedb, body, nil, nil)
 	require.Nil(t, result)
 	require.ErrorIs(t, err, consensus.ErrUnexpectedWithdrawals)
 }
@@ -2415,7 +2424,7 @@ func TestFinalize_RequestsHashRejection(t *testing.T) {
 	statedb := newStateDBForTest(t, genesis.Root)
 
 	body := &types.Body{}
-	result, err := b.Finalize(chain.HeaderChain(), h, statedb, body, nil)
+	result, err := b.Finalize(chain.HeaderChain(), h, statedb, body, nil, nil)
 	require.Nil(t, result)
 	require.ErrorIs(t, err, consensus.ErrUnexpectedRequests)
 }
@@ -3019,7 +3028,7 @@ func TestFinalize_NonSprintBlock(t *testing.T) {
 	h := &types.Header{Number: big.NewInt(5), ParentHash: genesis.Hash(), Time: genesis.Time + 10, GasLimit: genesis.GasLimit}
 	body := &types.Body{}
 
-	result, err := b.Finalize(chain.HeaderChain(), h, statedb, body, nil)
+	result, err := b.Finalize(chain.HeaderChain(), h, statedb, body, nil, nil)
 	// For non-sprint blocks, Finalize returns the receipts (possibly nil)
 	// It should not error
 	require.NoError(t, err)
@@ -3041,7 +3050,7 @@ func TestFinalize_SprintBlockWithoutHeimdall(t *testing.T) {
 	h := &types.Header{Number: big.NewInt(16), ParentHash: genesis.Hash(), Time: genesis.Time + 32, GasLimit: genesis.GasLimit}
 	body := &types.Body{}
 
-	result, err := b.Finalize(chain.HeaderChain(), h, statedb, body, nil)
+	result, err := b.Finalize(chain.HeaderChain(), h, statedb, body, nil, nil)
 	require.NoError(t, err)
 	require.Nil(t, result) // nil receipts expected
 }
@@ -3173,7 +3182,7 @@ func TestCommitStates_WithOverrideSkip(t *testing.T) {
 	h := &types.Header{Number: big.NewInt(16), ParentHash: genesis.Hash(), Time: genesis.Time + 32}
 
 	// CommitStates with override that sets records to 0 should skip
-	result, err := b.CommitStates(statedb, h, statefull.ChainContext{Chain: chain.HeaderChain(), Bor: b})
+	result, err := b.CommitStates(statedb, h, statefull.ChainContext{Chain: chain.HeaderChain(), Bor: b}, nil)
 	require.NoError(t, err)
 	require.Empty(t, result)
 }
@@ -3205,7 +3214,7 @@ func TestCommitStates_WithIndore(t *testing.T) {
 
 	h := &types.Header{Number: big.NewInt(16), ParentHash: genesis.Hash(), Time: genesis.Time + 32}
 
-	result, err := b.CommitStates(statedb, h, statefull.ChainContext{Chain: chain.HeaderChain(), Bor: b})
+	result, err := b.CommitStates(statedb, h, statefull.ChainContext{Chain: chain.HeaderChain(), Bor: b}, nil)
 	require.NoError(t, err)
 	require.Empty(t, result) // no events
 }
@@ -3248,10 +3257,98 @@ func TestCommitStates_WithEvents(t *testing.T) {
 
 	h := &types.Header{Number: big.NewInt(16), ParentHash: genesis.Hash(), Time: uint64(now.Unix())}
 
-	result, err := b.CommitStates(statedb, h, statefull.ChainContext{Chain: chain.HeaderChain(), Bor: b})
+	result, err := b.CommitStates(statedb, h, statefull.ChainContext{Chain: chain.HeaderChain(), Bor: b}, nil)
 	require.NoError(t, err)
 	require.Len(t, result, 1)
 	require.Equal(t, uint64(1), result[0].ID)
+}
+
+func TestCommitStates_StateSyncHookLifecycleByFork(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name       string
+		madhugiri  bool
+		pages      int
+		failFetch  bool
+		wantStarts int
+		wantEnds   int
+	}{
+		{name: "pre-madhugiri uses legacy bor tx hooks across pages", pages: 2, wantStarts: 1, wantEnds: 1},
+		{name: "post-madhugiri leaves tx lifecycle to state processor", madhugiri: true, pages: 2},
+		{name: "empty first page"},
+		{name: "fetch failure after first page", pages: 1, failFetch: true, wantStarts: 1, wantEnds: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			addr1 := common.HexToAddress("0x1")
+			sp := &fakeSpanner{vals: []*valset.Validator{{Address: addr1, VotingPower: 1}}}
+			mockGC := &mockGenesisContractForCommitStatesIndore{lastStateID: 0, gasUsed: 100}
+			borCfg := indoreBorConfig()
+			if tc.madhugiri {
+				borCfg.MadhugiriBlock = big.NewInt(0)
+			}
+			chain, b := newChainAndBorForTest(t, sp, borCfg, true, addr1, uint64(time.Now().Unix())-200)
+			b.GenesisContractsClient = mockGC
+
+			now := time.Now()
+			b.SetHeimdallClient(&mockHeimdallClient{
+				span: &borTypes.Span{
+					Id: 0, StartBlock: 0, EndBlock: 255, BorChainId: "1",
+					ValidatorSet: stakeTypes.ValidatorSet{
+						Validators: []*stakeTypes.Validator{{ValId: 1, Signer: addr1.Hex(), VotingPower: 1}},
+					},
+					SelectedProducers: []stakeTypes.Validator{{ValId: 1, Signer: addr1.Hex(), VotingPower: 1}},
+				},
+				stateSyncEventFn: func(_ context.Context, fromID uint64, _ int64) ([]*clerk.EventRecordWithTime, error) {
+					if fromID > uint64(tc.pages) {
+						if tc.failFetch {
+							return nil, errors.New("page unavailable")
+						}
+						return nil, nil
+					}
+					return []*clerk.EventRecordWithTime{{
+						EventRecord: clerk.EventRecord{ID: fromID, Contract: common.HexToAddress("0x1001"), Data: []byte{0x01}, ChainID: "1"},
+						Time:        now.Add(-60 * time.Second),
+					}}, nil
+				},
+			})
+
+			genesis := chain.HeaderChain().GetHeaderByNumber(0)
+			statedb := newStateDBForTest(t, genesis.Root)
+			h := &types.Header{Number: big.NewInt(16), ParentHash: genesis.Hash(), Time: uint64(now.Unix())}
+
+			wantHash := types.GetDerivedBorTxHash(types.BorReceiptKey(h.Number.Uint64(), h.Hash()))
+			var starts, ends int
+			hooks := &tracing.Hooks{
+				OnBorTxStart: func(hash common.Hash) {
+					require.Equal(t, wantHash, hash)
+					starts++
+				},
+				OnTxEnd: func(receipt *types.Receipt, err error) {
+					require.Equal(t, wantHash, receipt.TxHash)
+					if tc.failFetch {
+						require.ErrorContains(t, err, "page unavailable")
+					} else {
+						require.NoError(t, err)
+					}
+					ends++
+				},
+			}
+
+			result, err := b.CommitStates(statedb, h, statefull.ChainContext{Chain: chain.HeaderChain(), Bor: b}, hooks)
+			if tc.failFetch {
+				require.ErrorContains(t, err, "page unavailable")
+				require.Nil(t, result)
+			} else {
+				require.NoError(t, err)
+				require.Len(t, result, tc.pages)
+			}
+			require.Equal(t, tc.wantStarts, starts)
+			require.Equal(t, tc.wantEnds, ends)
+		})
+	}
 }
 
 // mockHeimdallClient is a configurable mock for IHeimdallClient.
@@ -3508,7 +3605,7 @@ func TestFinalize_SprintBlockWithCommitSpan(t *testing.T) {
 
 	body := &types.Body{}
 	inputReceipts := make([]*types.Receipt, 0)
-	receipts, err := b.Finalize(chain.HeaderChain(), h, statedb, body, inputReceipts)
+	receipts, err := b.Finalize(chain.HeaderChain(), h, statedb, body, inputReceipts, nil)
 	// Should succeed (no HeimdallClient so CommitStates is skipped)
 	require.NoError(t, err)
 	require.NotNil(t, receipts)
@@ -3687,7 +3784,7 @@ func TestCommitStates_WithIndore_EventProcessing(t *testing.T) {
 		Time:       uint64(now.Unix()),
 	}
 
-	result, err := b.CommitStates(statedb, h, statefull.ChainContext{Chain: chain.HeaderChain(), Bor: b})
+	result, err := b.CommitStates(statedb, h, statefull.ChainContext{Chain: chain.HeaderChain(), Bor: b}, nil)
 	require.NoError(t, err)
 	require.Len(t, result, 2) // both events should be processed
 }
@@ -3741,7 +3838,7 @@ func TestCommitStates_NonIndore(t *testing.T) {
 		Time:       uint64(time.Now().Unix()),
 	}
 
-	result, err := b.CommitStates(statedb, h, statefull.ChainContext{Chain: chain.HeaderChain(), Bor: b})
+	result, err := b.CommitStates(statedb, h, statefull.ChainContext{Chain: chain.HeaderChain(), Bor: b}, nil)
 	require.NoError(t, err)
 	require.Len(t, result, 1)
 }
@@ -3799,7 +3896,7 @@ func TestCommitStates_ValenciaBudget(t *testing.T) {
 			Time:       uint64(time.Now().Unix()),
 		}
 
-		result, err := b.CommitStates(statedb, h, statefull.ChainContext{Chain: chain.HeaderChain(), Bor: b})
+		result, err := b.CommitStates(statedb, h, statefull.ChainContext{Chain: chain.HeaderChain(), Bor: b}, nil)
 		require.NoError(t, err)
 		return result
 	}
@@ -3844,7 +3941,7 @@ func runValenciaCommitWith(t *testing.T, lastStateID uint64, events []*clerk.Eve
 		Time:       uint64(time.Now().Unix()),
 	}
 
-	result, err := b.CommitStates(statedb, h, statefull.ChainContext{Chain: chain.HeaderChain(), Bor: b})
+	result, err := b.CommitStates(statedb, h, statefull.ChainContext{Chain: chain.HeaderChain(), Bor: b}, nil)
 	require.NoError(t, err)
 	return result
 }
@@ -3964,7 +4061,7 @@ func TestFinalize_NonSprintBlockNoStateSync(t *testing.T) {
 
 	body := &types.Body{}
 	inputReceipts := make([]*types.Receipt, 0)
-	receipts, err := b.Finalize(chain.HeaderChain(), h, statedb, body, inputReceipts)
+	receipts, err := b.Finalize(chain.HeaderChain(), h, statedb, body, inputReceipts, nil)
 	require.NoError(t, err)
 	require.NotNil(t, receipts)
 }
@@ -4028,7 +4125,7 @@ func TestFinalizeAndAssemble_WithdrawalsRejected(t *testing.T) {
 	h := &types.Header{Number: big.NewInt(1)}
 	body := &types.Body{Withdrawals: types.Withdrawals{{}}}
 
-	_, _, _, err := b.FinalizeAndAssemble(nil, h, nil, body, nil)
+	_, _, _, err := b.FinalizeAndAssemble(nil, h, nil, body, nil, nil)
 	require.ErrorIs(t, err, consensus.ErrUnexpectedWithdrawals)
 }
 
@@ -4040,7 +4137,7 @@ func TestFinalizeAndAssemble_RequestsHashRejected(t *testing.T) {
 	h := &types.Header{Number: big.NewInt(1), RequestsHash: &reqHash}
 	body := &types.Body{}
 
-	_, _, _, err := b.FinalizeAndAssemble(nil, h, nil, body, nil)
+	_, _, _, err := b.FinalizeAndAssemble(nil, h, nil, body, nil, nil)
 	require.ErrorIs(t, err, consensus.ErrUnexpectedRequests)
 }
 func TestVerifySeal_BlockTooSoon(t *testing.T) {
@@ -4190,7 +4287,7 @@ func TestFinalize_SprintWithHeimdallCommitStates(t *testing.T) {
 
 	body := &types.Body{}
 	inputReceipts := make([]*types.Receipt, 0)
-	receipts, err := b.Finalize(chain.HeaderChain(), h, statedb, body, inputReceipts)
+	receipts, err := b.Finalize(chain.HeaderChain(), h, statedb, body, inputReceipts, nil)
 	require.NoError(t, err)
 	require.NotNil(t, receipts)
 }
@@ -4283,7 +4380,7 @@ func TestFinalize_StateSyncMismatch_EmptyBody(t *testing.T) {
 	body := &types.Body{}
 	receipts := make([]*types.Receipt, 0)
 
-	result, err := b.Finalize(chain.HeaderChain(), h, statedb, body, receipts)
+	result, err := b.Finalize(chain.HeaderChain(), h, statedb, body, receipts, nil)
 	require.ErrorIs(t, err, core.ErrStateSyncMismatch)
 	require.ErrorContains(t, err, "block body missing state-sync transaction")
 	require.Nil(t, result)
@@ -4305,7 +4402,7 @@ func TestFinalize_StateSyncMismatch_LastTxNotStateSyncType(t *testing.T) {
 	body := &types.Body{Transactions: []*types.Transaction{legacyTx}}
 	receipts := make([]*types.Receipt, 0)
 
-	result, err := b.Finalize(chain.HeaderChain(), h, statedb, body, receipts)
+	result, err := b.Finalize(chain.HeaderChain(), h, statedb, body, receipts, nil)
 	require.ErrorIs(t, err, core.ErrStateSyncMismatch)
 	require.ErrorContains(t, err, "block body missing state-sync transaction")
 	require.Nil(t, result)
@@ -4332,7 +4429,7 @@ func TestFinalize_StateSyncMismatch_WrongHash(t *testing.T) {
 	body := &types.Body{Transactions: []*types.Transaction{wrongTx}}
 	receipts := make([]*types.Receipt, 0)
 
-	result, err := b.Finalize(chain.HeaderChain(), h, statedb, body, receipts)
+	result, err := b.Finalize(chain.HeaderChain(), h, statedb, body, receipts, nil)
 	require.ErrorIs(t, err, core.ErrStateSyncMismatch)
 	require.ErrorContains(t, err, "hash mismatch")
 	require.Nil(t, result)
@@ -4350,7 +4447,7 @@ func TestFinalize_ValidStateSyncTx(t *testing.T) {
 	body := &types.Body{Transactions: []*types.Transaction{matchingStateSyncTx()}}
 	inputReceipts := make([]*types.Receipt, 0)
 
-	receipts, err := b.Finalize(chain.HeaderChain(), h, statedb, body, inputReceipts)
+	receipts, err := b.Finalize(chain.HeaderChain(), h, statedb, body, inputReceipts, nil)
 	require.NoError(t, err)
 	require.NotNil(t, receipts)
 	// Finalize should have appended the state-sync receipt
@@ -4394,7 +4491,7 @@ func TestFinalize_StateSyncProcessingError(t *testing.T) {
 			}
 			statedb := newStateDBForTest(t, genesis.Root)
 
-			result, err := b.Finalize(chain.HeaderChain(), h, statedb, &types.Body{}, make([]*types.Receipt, 0))
+			result, err := b.Finalize(chain.HeaderChain(), h, statedb, &types.Body{}, make([]*types.Receipt, 0), nil)
 			require.ErrorIs(t, err, core.ErrStateSyncProcessing)
 			require.ErrorContains(t, err, "error while committing states")
 			require.Nil(t, result)
@@ -4414,7 +4511,7 @@ func TestFinalize_NoStateSyncEvents_EmptyBodyOK(t *testing.T) {
 	body := &types.Body{}
 	inputReceipts := make([]*types.Receipt, 0)
 
-	receipts, err := b.Finalize(chain.HeaderChain(), h, statedb, body, inputReceipts)
+	receipts, err := b.Finalize(chain.HeaderChain(), h, statedb, body, inputReceipts, nil)
 	require.NoError(t, err)
 	require.NotNil(t, receipts)
 	require.Len(t, receipts, 0, "no state-sync receipt expected when there are no events")
@@ -4713,7 +4810,7 @@ func TestCommitStates_WithOverrideStateSyncRecords(t *testing.T) {
 		GasLimit:   genesis.GasLimit,
 	}
 
-	data, err := b.CommitStates(statedb, h, statefull.ChainContext{Chain: chain.HeaderChain(), Bor: b})
+	data, err := b.CommitStates(statedb, h, statefull.ChainContext{Chain: chain.HeaderChain(), Bor: b}, nil)
 	require.NoError(t, err)
 	// With OverrideStateSyncRecords truncating to 0, should get empty data
 	require.Empty(t, data)
@@ -4995,7 +5092,7 @@ func TestFinalize_WithBlockAlloc(t *testing.T) {
 	body := &types.Body{}
 	receipts := make([]*types.Receipt, 0)
 
-	result, err := b.Finalize(chain.HeaderChain(), h, statedb, body, receipts)
+	result, err := b.Finalize(chain.HeaderChain(), h, statedb, body, receipts, nil)
 	// Should process without error - exercises changeContractCodeIfNeeded
 	require.NoError(t, err)
 	require.NotNil(t, result)
@@ -5041,7 +5138,7 @@ func TestCommitStates_WithOverrideStateSyncRecordsInRange(t *testing.T) {
 		GasLimit:   genesis.GasLimit,
 	}
 
-	data, err := b.CommitStates(statedb, h, statefull.ChainContext{Chain: chain.HeaderChain(), Bor: b})
+	data, err := b.CommitStates(statedb, h, statefull.ChainContext{Chain: chain.HeaderChain(), Bor: b}, nil)
 	require.NoError(t, err)
 	require.Empty(t, data) // truncated to 0 by range override
 }
@@ -5080,7 +5177,7 @@ func TestCommitStates_StateSyncEventsError(t *testing.T) {
 		GasLimit:   genesis.GasLimit,
 	}
 
-	data, err := b.CommitStates(statedb, h, statefull.ChainContext{Chain: chain.HeaderChain(), Bor: b})
+	data, err := b.CommitStates(statedb, h, statefull.ChainContext{Chain: chain.HeaderChain(), Bor: b}, nil)
 	require.ErrorContains(t, err, "state sync fetch failed")
 	require.Nil(t, data)
 }
@@ -5130,7 +5227,7 @@ func TestCommitStates_EventIdLessThanLastStateId(t *testing.T) {
 		GasLimit:   genesis.GasLimit,
 	}
 
-	data, err := b.CommitStates(statedb, h, statefull.ChainContext{Chain: chain.HeaderChain(), Bor: b})
+	data, err := b.CommitStates(statedb, h, statefull.ChainContext{Chain: chain.HeaderChain(), Bor: b}, nil)
 	require.NoError(t, err)
 	// Event ID=3 should be skipped (3 <= 5), event ID=6 should be processed
 	require.Len(t, data, 1)
@@ -5179,7 +5276,7 @@ func TestCommitStates_EventValidationError(t *testing.T) {
 		GasLimit:   genesis.GasLimit,
 	}
 
-	data, err := b.CommitStates(statedb, h, statefull.ChainContext{Chain: chain.HeaderChain(), Bor: b})
+	data, err := b.CommitStates(statedb, h, statefull.ChainContext{Chain: chain.HeaderChain(), Bor: b}, nil)
 	require.NoError(t, err) // validation error is logged but returned data should be empty
 	require.Empty(t, data)
 }
@@ -5217,7 +5314,7 @@ func TestFinalize_CheckAndCommitSpanError(t *testing.T) {
 
 	// checkAndCommitSpan -> FetchAndCommitSpan -> CommitSpan should fail,
 	// which means Finalize returns an error
-	result, err := b.Finalize(chain.HeaderChain(), h, statedb, body, receipts)
+	result, err := b.Finalize(chain.HeaderChain(), h, statedb, body, receipts, nil)
 	require.Error(t, err)
 	require.Nil(t, result)
 }
@@ -6130,7 +6227,7 @@ func TestFinalizeAndAssembleForSimulationSkipsSprintCommits(t *testing.T) {
 	hdr.ParentHash = common.HexToHash("0x1111111111111111111111111111111111111111111111111111111111111111")
 
 	// The regular path attempts the sprint-start state-sync commit.
-	_, _, _, err := borEngine.FinalizeAndAssemble(ch, types.CopyHeader(hdr), newState(), &types.Body{}, nil)
+	_, _, _, err := borEngine.FinalizeAndAssemble(ch, types.CopyHeader(hdr), newState(), &types.Body{}, nil, nil)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "last state id failed")
 

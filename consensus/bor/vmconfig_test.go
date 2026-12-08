@@ -100,7 +100,7 @@ func TestCommitStates_SystemTxTracer(t *testing.T) {
 
 	// Plain state (regeneration, miner, eth_simulateV1): no tracer, rest of the
 	// engine config preserved.
-	_, err := b.CommitStates(newStateDBForTest(t, genesis.Root), header, cx)
+	_, err := b.CommitStates(newStateDBForTest(t, genesis.Root), header, cx, nil)
 	require.NoError(t, err)
 	require.Len(t, gc.captured, 1)
 	require.Nil(t, gc.captured[0].Tracer)
@@ -110,7 +110,7 @@ func TestCommitStates_SystemTxTracer(t *testing.T) {
 	// tracing the state itself.
 	gc.captured = nil
 	importHooks := &tracing.Hooks{}
-	_, err = b.CommitStates(state.NewHookedState(newStateDBForTest(t, genesis.Root), importHooks), header, cx)
+	_, err = b.CommitStates(state.NewHookedState(newStateDBForTest(t, genesis.Root), importHooks), header, cx, nil)
 	require.NoError(t, err)
 	require.Len(t, gc.captured, 1)
 	require.Same(t, importHooks, gc.captured[0].Tracer)

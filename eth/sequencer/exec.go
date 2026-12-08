@@ -343,7 +343,7 @@ func (env *blockEnv) finalizeVerifiedSeal(chain *core.BlockChain, sealed *types.
 	body := &types.Body{Transactions: append(types.Transactions(nil), env.txs...)}
 	workState := env.statedb.Copy()
 	finalizationChain := &speculativeFinalizationChain{BlockChain: chain}
-	assembled, receipts, _, err := chain.Engine().FinalizeAndAssemble(finalizationChain, types.CopyHeader(sealed), workState, body, cloneReceipts(env.receipts))
+	assembled, receipts, _, err := chain.Engine().FinalizeAndAssemble(finalizationChain, types.CopyHeader(sealed), workState, body, cloneReceipts(env.receipts), nil)
 	if err != nil {
 		return nil, nil, fmt.Errorf("finalize streamed block: %w", err)
 	}

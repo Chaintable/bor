@@ -56,7 +56,7 @@ func buildPartialReuseBlock(t *testing.T, h *execHarness, txs types.Transactions
 		}
 	}
 	body := &types.Body{Transactions: append(types.Transactions(nil), txs...)}
-	block, receipts, _, err := h.chain.Engine().FinalizeAndAssemble(h.chain, types.CopyHeader(env.header), env.statedb.Copy(), body, cloneReceipts(env.receipts))
+	block, receipts, _, err := h.chain.Engine().FinalizeAndAssemble(h.chain, types.CopyHeader(env.header), env.statedb.Copy(), body, cloneReceipts(env.receipts), nil)
 	if err != nil {
 		t.Fatalf("finalize canonical block: %v", err)
 	}

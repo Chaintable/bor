@@ -16,6 +16,7 @@ import (
 	"github.com/ethereum/go-ethereum/core/rawdb"
 	"github.com/ethereum/go-ethereum/core/state"
 	"github.com/ethereum/go-ethereum/core/stateless"
+	"github.com/ethereum/go-ethereum/core/tracing"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/internal/syncx"
 	"github.com/ethereum/go-ethereum/params"
@@ -387,6 +388,26 @@ func TestPipelinedWitnessPublicationAndRootVerification(t *testing.T) {
 	require.False(t, chain.verifyImportSRCRoot(pending, common.HexToHash("0xdead")))
 	require.ErrorContains(t, pending.collectedErr, "root mismatch")
 	require.Equal(t, uint64(0), chain.CurrentBlock().Number.Uint64())
+}
+
+func TestPipelinedImportWithCommitHook(t *testing.T) {
+	genesis := &Genesis{Config: params.AllEthashProtocolChanges, BaseFee: big.NewInt(params.InitialBaseFee)}
+	engine := ethash.NewFaker()
+	_, blocks, _ := GenerateChainWithGenesis(genesis, engine, 2, nil)
+	var roots []common.Hash
+	cfg := pipelinedConfig(rawdb.HashScheme)
+	cfg.VmConfig.Tracer = &tracing.Hooks{
+		OnCommit: func(_, root common.Hash, _ map[common.Hash]struct{}, _ map[common.Hash][]byte, _ map[common.Address][]byte, _ map[common.Hash]map[common.Hash][]byte, _ map[common.Address]map[common.Hash][]byte, _ map[common.Hash][]byte) {
+			roots = append(roots, root)
+		},
+	}
+	chain, err := NewBlockChain(rawdb.NewMemoryDatabase(), genesis, engine, cfg)
+	require.NoError(t, err)
+	t.Cleanup(chain.Stop)
+
+	_, err = chain.InsertChain(blocks, false)
+	require.NoError(t, err)
+	require.Equal(t, []common.Hash{blocks[0].Root(), blocks[1].Root()}, roots)
 }
 
 func TestPipelinedBlockWritePaths(t *testing.T) {

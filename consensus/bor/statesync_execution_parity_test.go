@@ -103,7 +103,7 @@ func runTransientStorageParity(t *testing.T, gasBoundBlock *big.Int) common.Hash
 	recorder := &recordingGenesisContract{client: contract.NewGenesisContractsClient(chainConfig, borConfig.ValidatorContract, borConfig.StateReceiverContract, nil)}
 	b.GenesisContractsClient = recorder
 	liveState := newState()
-	stateSyncs, err := b.CommitStates(liveState, header, chainContext)
+	stateSyncs, err := b.CommitStates(liveState, header, chainContext, nil)
 	require.NoError(t, err)
 	require.Len(t, stateSyncs, 2)
 

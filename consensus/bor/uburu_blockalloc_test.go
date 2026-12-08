@@ -76,7 +76,7 @@ type finalizeFunc func(b *Bor, chain *core.BlockChain, header *types.Header, sta
 func uburuFinalizers() map[string]finalizeFunc {
 	return map[string]finalizeFunc{
 		"Finalize": func(b *Bor, chain *core.BlockChain, header *types.Header, statedb *state.StateDB) error {
-			_, err := b.Finalize(chain.HeaderChain(), header, statedb, &types.Body{}, nil)
+			_, err := b.Finalize(chain.HeaderChain(), header, statedb, &types.Body{}, nil, nil)
 			return err
 		},
 		"FinalizeForPipeline": func(b *Bor, chain *core.BlockChain, header *types.Header, statedb *state.StateDB) error {
@@ -84,7 +84,7 @@ func uburuFinalizers() map[string]finalizeFunc {
 			return err
 		},
 		"FinalizeAndAssemble": func(b *Bor, chain *core.BlockChain, header *types.Header, statedb *state.StateDB) error {
-			_, _, _, err := b.FinalizeAndAssemble(chain, header, statedb, &types.Body{}, nil)
+			_, _, _, err := b.FinalizeAndAssemble(chain, header, statedb, &types.Body{}, nil, nil)
 			return err
 		},
 	}

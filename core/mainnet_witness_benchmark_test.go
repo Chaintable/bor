@@ -30,6 +30,7 @@ import (
 	"github.com/ethereum/go-ethereum/core/rawdb"
 	"github.com/ethereum/go-ethereum/core/state"
 	"github.com/ethereum/go-ethereum/core/stateless"
+	"github.com/ethereum/go-ethereum/core/tracing"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -82,11 +83,11 @@ func (b *benchConsensus) Prepare(chain consensus.ChainHeaderReader, header *type
 	return nil
 }
 
-func (b *benchConsensus) Finalize(chain consensus.ChainHeaderReader, header *types.Header, stateDB vm.StateDB, body *types.Body, receipts []*types.Receipt) ([]*types.Receipt, error) {
+func (b *benchConsensus) Finalize(chain consensus.ChainHeaderReader, header *types.Header, stateDB vm.StateDB, body *types.Body, receipts []*types.Receipt, _ *tracing.Hooks) ([]*types.Receipt, error) {
 	return receipts, nil
 }
 
-func (b *benchConsensus) FinalizeAndAssemble(chain consensus.ChainHeaderReader, header *types.Header, stateDB *state.StateDB, body *types.Body, receipts []*types.Receipt) (*types.Block, []*types.Receipt, time.Duration, error) {
+func (b *benchConsensus) FinalizeAndAssemble(chain consensus.ChainHeaderReader, header *types.Header, stateDB *state.StateDB, body *types.Body, receipts []*types.Receipt, _ *tracing.Hooks) (*types.Block, []*types.Receipt, time.Duration, error) {
 	return types.NewBlock(header, body, receipts, trie.NewStackTrie(nil)), receipts, 0, nil
 }
 
@@ -1334,7 +1335,7 @@ func processV2Parallel(pb *preparedBlock, config *params.ChainConfig, engine con
 		r.pdb.SettleTo(finalDB)
 	}
 
-	engine.Finalize(nil, pb.block.Header(), finalDB, pb.block.Body(), nil)
+	engine.Finalize(nil, pb.block.Header(), finalDB, pb.block.Body(), nil, nil)
 	return nil
 }
 
@@ -1803,7 +1804,7 @@ func runV2BlockSTMConsistency(t *testing.T, blocks []testBlockData, diskdb ethdb
 			continue
 		}
 
-		engine.Finalize(nil, bd.block.Header(), finalDB, bd.block.Body(), nil)
+		engine.Finalize(nil, bd.block.Header(), finalDB, bd.block.Body(), nil, nil)
 		v2State := finalDB.IntermediateRoot(config.IsEIP158(bd.block.Number()))
 		v2ReceiptRoot := types.DeriveSha(result.Receipts, trie.NewStackTrie(nil))
 

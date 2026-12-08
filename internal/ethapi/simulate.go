@@ -32,6 +32,7 @@ import (
 	"github.com/ethereum/go-ethereum/consensus/misc/eip4844"
 	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/state"
+	"github.com/ethereum/go-ethereum/core/tracing"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/event"
@@ -439,7 +440,7 @@ func (sim *simulator) processBlock(ctx context.Context, block *simBlock, header,
 	}
 	blockBody := &types.Body{Transactions: txes, Withdrawals: withdrawals}
 	chainHeadReader := &simChainHeadReader{ctx, sim.b}
-	b, err := sim.finalizeAndAssemble(chainHeadReader, header, blockBody, receipts)
+	b, err := sim.finalizeAndAssemble(chainHeadReader, header, blockBody, receipts, vmConfig.Tracer)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -450,12 +451,12 @@ func (sim *simulator) processBlock(ctx context.Context, block *simBlock, header,
 // finalizeAndAssemble runs the engine finalization for a simulated block,
 // preferring the side-effect-free simulation path when the engine provides
 // one (see simulationFinalizer).
-func (sim *simulator) finalizeAndAssemble(chain consensus.ChainHeaderReader, header *types.Header, body *types.Body, receipts []*types.Receipt) (*types.Block, error) {
+func (sim *simulator) finalizeAndAssemble(chain consensus.ChainHeaderReader, header *types.Header, body *types.Body, receipts []*types.Receipt, tracer *tracing.Hooks) (*types.Block, error) {
 	if engine, ok := sim.b.Engine().(simulationFinalizer); ok {
 		b, _, _, err := engine.FinalizeAndAssembleForSimulation(chain, header, sim.state, body, receipts)
 		return b, err
 	}
-	b, _, _, err := sim.b.Engine().FinalizeAndAssemble(chain, header, sim.state, body, receipts)
+	b, _, _, err := sim.b.Engine().FinalizeAndAssemble(chain, header, sim.state, body, receipts, tracer)
 	return b, err
 }
 
