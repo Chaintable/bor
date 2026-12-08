@@ -3399,7 +3399,7 @@ func (bc *BlockChain) pushBlockChange(block *types.Block) {
 
 		parent := bc.GetHeaderByHash(block.Header().ParentHash)
 
-		if parent.Root == block.Root() {
+		if parent != nil && parent.Root == block.Root() && bc.logger != nil && bc.logger.OnCommit != nil {
 			bc.logger.OnCommit(parent.Root, block.Root(), nil, nil, nil, nil, nil, nil)
 		}
 

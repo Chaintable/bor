@@ -911,7 +911,7 @@ func TestV2StateProcessor_ApplyMessageErrorFailsBlock(t *testing.T) {
 
 type receiptMismatchFinalizer struct{ consensus.Engine }
 
-func (*receiptMismatchFinalizer) Finalize(consensus.ChainHeaderReader, *types.Header, vm.StateDB, *types.Body, []*types.Receipt) ([]*types.Receipt, error) {
+func (*receiptMismatchFinalizer) Finalize(consensus.ChainHeaderReader, *types.Header, vm.StateDB, *types.Body, []*types.Receipt, *tracing.Hooks) ([]*types.Receipt, error) {
 	return []*types.Receipt{{}}, nil
 }
 

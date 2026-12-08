@@ -83,6 +83,17 @@ var hookV2Statuses = map[string]hookV2Status{
 		firedInV2: false,
 		rationale: "Pair of OnTxStart — same gap, same fix.",
 	},
+
+	// Chaintable hooks are installed by the V1 tracing path. V2 rejects
+	// non-nil tracers so ProcessBlock falls back before executing a block.
+	"OnCommit": {
+		firedInV2: false,
+		rationale: "NewHookedState installs this callback on the serial StateDB; commitAndFlush fires it after traced V1 processing. ParallelStateDB workers do not commit state.",
+	},
+	"OnBorTxStart": {
+		firedInV2: false,
+		rationale: "V1 passes its tracer to Bor.CommitStates for the legacy synthetic transaction. V2 finalization passes nil; traced imports use the V1 fallback.",
+	},
 }
 
 // TestV2TracingHookParity enumerates tracing.Hooks fields via reflect

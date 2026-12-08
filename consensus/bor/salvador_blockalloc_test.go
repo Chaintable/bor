@@ -168,7 +168,7 @@ func applySalvadorMsg(cfg *params.ChainConfig, statedb *state.StateDB, number ui
 func installSalvador(t *testing.T, fork uint64, accounts []*salvadorAccount) (*Bor, *state.StateDB) {
 	t.Helper()
 	chain, b, genesis, statedb := newSalvadorChain(t, fork, accounts)
-	_, err := b.Finalize(chain.HeaderChain(), uburuHeader(genesis, b, fork), statedb, &types.Body{}, nil)
+	_, err := b.Finalize(chain.HeaderChain(), uburuHeader(genesis, b, fork), statedb, &types.Body{}, nil, nil)
 	require.NoError(t, err)
 	return b, statedb
 }
