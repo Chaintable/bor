@@ -19,6 +19,7 @@ package legacypool
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"math"
 	"math/big"
@@ -75,7 +76,8 @@ var (
 	// one. Future transactions should only be able to replace other future transactions.
 	ErrFutureReplacePending = errors.New("future transaction tries to replace pending")
 
-	// ErrTxFiltered is returned if a transaction is from a filtered address.
+	// ErrTxFiltered is returned if a transaction is sent by, or carries a SetCode
+	// authorization signed by, a filtered address.
 	ErrTxFiltered = errors.New("transaction from filtered address")
 )
 
@@ -152,7 +154,7 @@ var (
 	evictTimer  = metrics.NewRegisteredTimer("txpool/misc/evict", nil)
 
 	// rebroadcast metrics
-	rebroadcastTxMeter       = metrics.NewRegisteredMeter("txpool/rebroadcast", nil)          // Transactions identified for rebroadcast
+	rebroadcastTxMeter       = metrics.NewRegisteredMeter("txpool/rebroadcast", nil)          // Transactions queued for rebroadcast
 	rebroadcastIdentifyTimer = metrics.NewRegisteredTimer("txpool/rebroadcast/identify", nil) // Time to identify stuck transactions
 	rebroadcastTrackingGauge = metrics.NewRegisteredGauge("txpool/rebroadcast/tracking", nil) // Transactions being tracked for rebroadcast
 )
@@ -171,6 +173,11 @@ type BlockChain interface {
 
 	// StateAt returns a state database for a given root hash (generally the head).
 	StateAt(root common.Hash) (*state.StateDB, error)
+
+	// PostExecState returns a StateDB representing the post-execution
+	// state of the given block header. Under pipelined SRC, uses a non-blocking
+	// FlatDiff overlay when available; otherwise falls back to StateAt.
+	PostExecState(header *types.Header) (*state.StateDB, error)
 }
 
 // Config are the configuration parameters of the transaction pool.
@@ -188,8 +195,14 @@ type Config struct {
 	AccountQueue uint64 // Maximum number of non-executable transaction slots permitted per account
 	GlobalQueue  uint64 // Maximum number of non-executable transaction slots for all accounts
 
-	Lifetime            time.Duration // Maximum amount of time non-executable transaction are queued
-	AllowUnprotectedTxs bool          // Allow non-EIP-155 transactions
+	Lifetime         time.Duration // Maximum amount of time non-executable transaction are queued
+	StrandedLifetime time.Duration // Maximum amount of time a pending head can stay below the base fee (0 disables)
+
+	// PIP-15 conditional transactions (bor_sendRawTransactionConditional). They are
+	// never gossiped, so only a block producer that received them can include them.
+	ConditionalTxs      bool          // Accept conditional transactions (off by default)
+	ConditionalLifetime time.Duration // Maximum amount of time a conditional transaction can stay in the pool
+	ConditionalSlots    uint64        // Maximum known accounts and slots across all pooled conditional transactions
 
 	// Transaction filtering configuration
 	FilteredAddresses map[common.Address]struct{} // Pre-loaded filtered addresses (populated by config)
@@ -214,8 +227,11 @@ var DefaultConfig = Config{
 	AccountQueue: 64,
 	GlobalQueue:  1024,
 
-	Lifetime:            3 * time.Hour,
-	AllowUnprotectedTxs: false,
+	Lifetime:         3 * time.Hour,
+	StrandedLifetime: 3 * time.Hour,
+
+	ConditionalLifetime: 5 * time.Minute,
+	ConditionalSlots:    10000,
 
 	Rebroadcast:          true,
 	RebroadcastInterval:  30 * time.Second,
@@ -255,6 +271,18 @@ func (config *Config) sanitize() Config {
 	if conf.Lifetime < 1 {
 		log.Warn("Sanitizing invalid txpool lifetime", "provided", conf.Lifetime, "updated", DefaultConfig.Lifetime)
 		conf.Lifetime = DefaultConfig.Lifetime
+	}
+	if conf.StrandedLifetime < 0 {
+		log.Warn("Sanitizing invalid txpool stranded lifetime", "provided", conf.StrandedLifetime, "updated", DefaultConfig.StrandedLifetime)
+		conf.StrandedLifetime = DefaultConfig.StrandedLifetime
+	}
+	if conf.ConditionalLifetime < 1 {
+		log.Warn("Sanitizing invalid txpool conditional lifetime", "provided", conf.ConditionalLifetime, "updated", DefaultConfig.ConditionalLifetime)
+		conf.ConditionalLifetime = DefaultConfig.ConditionalLifetime
+	}
+	if conf.ConditionalSlots < 1 {
+		log.Warn("Sanitizing invalid txpool conditional slots", "provided", conf.ConditionalSlots, "updated", DefaultConfig.ConditionalSlots)
+		conf.ConditionalSlots = DefaultConfig.ConditionalSlots
 	}
 	// Sanitize rebroadcast configuration
 	if conf.RebroadcastInterval < 1*time.Second {
@@ -327,8 +355,12 @@ type LegacyPool struct {
 	filteredAddrs map[common.Address]struct{} // Map of addresses to filter
 
 	// Rebroadcast tracking
-	rebroadcastTxFeed event.Feed                // Feed for stuck transaction events
-	lastRebroadcast   map[common.Hash]time.Time // Track last rebroadcast time per tx hash
+	rebroadcastTxFeed  event.Feed // Feed for stuck transaction events
+	rebroadcastAckFeed event.Feed
+	lastRebroadcast    map[common.Hash]time.Time // Track last rebroadcast time per tx hash
+	isTxPrivate        func(common.Hash) bool
+
+	stranded strandedState // Pending chains blocked by an unminable head
 }
 
 type txpoolResetRequest struct {
@@ -359,6 +391,7 @@ func New(config Config, chain BlockChain, options ...func(pool *LegacyPool)) *Le
 		initDoneCh:      make(chan struct{}),
 		filteredAddrs:   make(map[common.Address]struct{}),
 		lastRebroadcast: make(map[common.Hash]time.Time),
+		stranded:        newStrandedState(config),
 	}
 	pool.priced = newPricedList(pool.all)
 
@@ -402,7 +435,7 @@ func (pool *LegacyPool) Init(gasTip uint64, head *types.Header, reserver txpool.
 	// Initialize the state with head block, or fallback to empty one in
 	// case the head state is not available (might occur when node is not
 	// fully synced).
-	statedb, err := pool.chain.StateAt(head.Root)
+	statedb, err := pool.chain.PostExecState(head)
 	if err != nil {
 		statedb, err = pool.chain.StateAt(types.EmptyRootHash)
 	}
@@ -482,17 +515,7 @@ func (pool *LegacyPool) loop() {
 			rebroadcastIdentifyTimer.Update(time.Since(identifyStart))
 
 			if len(stuckTxs) > 0 {
-				// Brief Lock only to update lastRebroadcast timestamps
-				now := time.Now()
-				pool.mu.Lock()
-				for _, tx := range stuckTxs {
-					pool.lastRebroadcast[tx.Hash()] = now
-				}
-				rebroadcastTrackingGauge.Update(int64(len(pool.lastRebroadcast)))
-				pool.mu.Unlock()
-
-				pool.rebroadcastTxFeed.Send(core.StuckTxsEvent{Txs: stuckTxs})
-				rebroadcastTxMeter.Mark(int64(len(stuckTxs)))
+				pool.publishRebroadcastTransactions(stuckTxs)
 				log.Debug("Identified stuck transactions for rebroadcast", "count", len(stuckTxs))
 			}
 
@@ -504,6 +527,8 @@ func (pool *LegacyPool) loop() {
 				// Any old enough should be removed
 				pool.removeTx(hash, true, true)
 			}
+			pool.evictStranded(start)
+			pool.evictConditional(start)
 			evictTimer.Update(time.Since(start))
 			pool.mu.Unlock()
 		}
@@ -597,6 +622,9 @@ func (pool *LegacyPool) identifyStuckTransactions() []*types.Transaction {
 				continue
 			}
 			if tx.GasTipCap().Cmp(minTip) < 0 {
+				continue
+			}
+			if !pool.canRebroadcast(tx) {
 				continue
 			}
 
@@ -772,8 +800,7 @@ func (pool *LegacyPool) Pending(filter txpool.PendingFilter, interrupt *atomic.B
 // and does not require the pool mutex to be held.
 func (pool *LegacyPool) ValidateTxBasics(tx *types.Transaction) error {
 	opts := &txpool.ValidationOptions{
-		Config:              pool.chainconfig,
-		AllowUnprotectedTxs: pool.config.AllowUnprotectedTxs,
+		Config: pool.chainconfig,
 		Accept: 0 |
 			1<<types.LegacyTxType |
 			1<<types.AccessListTxType |
@@ -788,37 +815,20 @@ func (pool *LegacyPool) ValidateTxBasics(tx *types.Transaction) error {
 // validateTx checks whether a transaction is valid according to the consensus
 // rules and adheres to some heuristic limits of the local node (price and size).
 func (pool *LegacyPool) validateTx(tx *types.Transaction) error {
-	// Check if transaction sender is filtered
-	from, err := types.Sender(pool.signer, tx)
-	if err != nil {
+	if err := pool.checkFiltered(tx); err != nil {
 		return err
 	}
-
-	if pool.isFiltered(from) {
-		filteredTxMeter.Mark(1)
-		log.Warn("Filtered transaction rejected", "hash", tx.Hash(), "from", from)
-		return ErrTxFiltered
+	if err := pool.checkConditional(tx); err != nil {
+		return err
 	}
 
 	opts := &txpool.ValidationOptionsWithState{
 		State: pool.currentState,
 
-		FirstNonceGap:    nil, // Pool allows arbitrary arrival order, don't invalidate nonce gaps
-		UsedAndLeftSlots: nil, // Pool has own mechanism to limit the number of transactions
-		ExistingExpenditure: func(addr common.Address) *big.Int {
-			if list := pool.pending[addr]; list != nil {
-				return list.totalcost.ToBig()
-			}
-			return new(big.Int)
-		},
-		ExistingCost: func(addr common.Address, nonce uint64) *big.Int {
-			if list := pool.pending[addr]; list != nil {
-				if tx := list.txs.Get(nonce); tx != nil {
-					return tx.Cost()
-				}
-			}
-			return nil
-		},
+		FirstNonceGap:       nil, // Pool allows arbitrary arrival order, don't invalidate nonce gaps
+		UsedAndLeftSlots:    nil, // Pool has own mechanism to limit the number of transactions
+		ExistingExpenditure: func(addr common.Address) *big.Int { return pool.existingExpenditure(addr, tx.Nonce()) },
+		ExistingCost:        pool.existingCost,
 	}
 	if err := txpool.ValidateTransactionWithState(tx, pool.signer, opts); err != nil {
 		return err
@@ -977,10 +987,6 @@ func (pool *LegacyPool) add(tx *types.Transaction, async bool) (replaced bool, e
 		return false, txpool.ErrAlreadyKnown
 	}
 
-	if pool.config.AllowUnprotectedTxs {
-		pool.signer = types.NewFakeSigner(tx.ChainId())
-	}
-
 	// If the transaction fails basic validation, discard it
 	if err := pool.validateTx(tx); err != nil {
 		log.Trace("Discarding invalid transaction", "hash", hash, "err", err)
@@ -990,6 +996,14 @@ func (pool *LegacyPool) add(tx *types.Transaction, async bool) (replaced bool, e
 	}
 	// already validated by this point
 	from, _ := types.Sender(pool.signer, tx)
+
+	// Refuse evicted stranded transactions that are still unminable
+	if pool.isEvictedStranded(from, tx) {
+		log.Trace("Discarding evicted stranded transaction", "hash", hash, "gasFeeCap", tx.GasFeeCap())
+		underpricedTxMeter.Mark(1)
+		stage0Duration = time.Since(stage0Time)
+		return false, txpool.ErrUnderpriced
+	}
 
 	// If the address is not yet known, request exclusivity to track the account
 	// only by this subpool until all transactions are evicted
@@ -1080,6 +1094,11 @@ func (pool *LegacyPool) add(tx *types.Transaction, async bool) (replaced bool, e
 			pool.mu.Lock()
 			asyncAddStage2LockWaitTimer.Update(time.Since(lockStart))
 			locked = true
+
+			if err := pool.revalidateAfterRelock(tx, drop, reheapCount); err != nil {
+				stage2Duration = time.Since(stage2Time)
+				return false, err
+			}
 		}
 
 		// If the new transaction is a future transaction it should never churn pending transactions
@@ -1297,10 +1316,6 @@ func (pool *LegacyPool) Add(txs []*types.Transaction, sync bool) []error {
 			errs[i] = txpool.ErrAlreadyKnown
 			knownTxMeter.Mark(1)
 			continue
-		}
-
-		if pool.config.AllowUnprotectedTxs {
-			pool.signer = types.NewFakeSigner(tx.ChainId())
 		}
 
 		// Exclude transactions with basic errors, e.g invalid signatures and
@@ -1781,7 +1796,7 @@ func (pool *LegacyPool) reset(oldHead, newHead *types.Header) {
 	if newHead == nil {
 		newHead = pool.chain.CurrentBlock() // Special case during testing
 	}
-	statedb, err := pool.chain.StateAt(newHead.Root)
+	statedb, err := pool.chain.PostExecState(newHead)
 	if err != nil {
 		log.Error("Failed to reset txpool state", "err", err)
 		return
@@ -1798,12 +1813,46 @@ func (pool *LegacyPool) reset(oldHead, newHead *types.Header) {
 	pool.addTxs(reinject, false)
 }
 
+// SetSpeculativeState updates the pool's internal state to reflect a new
+// block that hasn't been written to the chain yet. This is used by pipelined
+// SRC: after block N's transactions are executed but before block N is sealed,
+// the miner calls this to update the txpool so that speculative execution of
+// block N+1 gets correct pending transactions (with block N's nonces/balances).
+//
+// Unlike the full reset() path, this does NOT walk the chain for included/
+// discarded transactions (the block isn't in the chain DB). It only:
+//  1. Updates currentState and pendingNonces from the provided statedb
+//  2. Sets currentHead to the new header
+//  3. Demotes transactions with stale nonces
+//  4. Promotes newly executable transactions
+func (pool *LegacyPool) SetSpeculativeState(newHead *types.Header, statedb *state.StateDB) {
+	pool.mu.Lock()
+
+	pool.currentHead.Store(newHead)
+	pool.currentState = statedb
+	pool.pendingNonces = newNoncer(statedb)
+
+	// Demote transactions that are no longer valid with the new nonces
+	pool.demoteUnexecutables()
+
+	// Promote transactions that are now executable
+	promoted := pool.promoteExecutables(nil)
+	pool.mu.Unlock()
+
+	// Fire events for promoted transactions after releasing the pool lock,
+	// matching the regular promotion flow — a subscriber calling back into
+	// the pool must not deadlock, and Send on a hot lock is contention.
+	if len(promoted) > 0 {
+		pool.txFeed.Send(core.NewTxsEvent{Txs: promoted})
+	}
+}
+
 // promoteExecutables moves transactions that have become processable from the
 // future queue to the set of pending transactions. During this process, all
 // invalidated transactions (low nonce, low balance) are deleted.
 func (pool *LegacyPool) promoteExecutables(accounts []common.Address) []*types.Transaction {
 	gasLimit := pool.currentHead.Load().GasLimit
-	promotable, dropped, removedAddresses := pool.queue.promoteExecutables(accounts, gasLimit, pool.currentState, pool.pendingNonces)
+	promotable, dropped, removedAddresses := pool.queue.promoteExecutables(accounts, gasLimit, pool.currentState, pool.pendingNonces, pool.unminedPendingCost)
 
 	// promote all promotable transactions
 	promoted := make([]*types.Transaction, 0, len(promotable))
@@ -1975,8 +2024,12 @@ func (pool *LegacyPool) demoteUnexecutables() {
 			// Internal shuffle shouldn't touch the lookup set.
 			pool.enqueueTx(hash, tx, false)
 		}
-		// bor: Drop all transactions that no longer have valid TxOptions
-		txConditionalsRemoved := list.FilterTxConditional(pool.currentState, currentHeader)
+		// bor: Drop all transactions that no longer have valid TxOptions. Skip the
+		// walk when the pool holds no conditional transactions.
+		var txConditionalsRemoved types.Transactions
+		if pool.all.ConditionalSlots() > 0 {
+			txConditionalsRemoved = list.FilterTxConditional(pool.currentState, currentHeader)
+		}
 
 		for _, tx := range txConditionalsRemoved {
 			hash := tx.Hash()
@@ -2072,9 +2125,10 @@ func (as *accountSet) merge(other *accountSet) {
 // peeking into the pool in LegacyPool.Get without having to acquire the widely scoped
 // LegacyPool.mu mutex.
 type lookup struct {
-	slots int
-	lock  sync.RWMutex
-	txs   map[common.Hash]*types.Transaction
+	slots            int
+	conditionalSlots int // bor: known accounts and slots of all PIP-15 conditional txs
+	lock             sync.RWMutex
+	txs              map[common.Hash]*types.Transaction
 
 	auths map[common.Address][]common.Hash // All accounts with a pooled authorization
 }
@@ -2125,6 +2179,15 @@ func (t *lookup) Slots() int {
 	return t.slots
 }
 
+// ConditionalSlots returns the known accounts and slots of all conditional
+// transactions in the lookup.
+func (t *lookup) ConditionalSlots() int {
+	t.lock.RLock()
+	defer t.lock.RUnlock()
+
+	return t.conditionalSlots
+}
+
 // Add adds a transaction to the lookup.
 func (t *lookup) Add(tx *types.Transaction) {
 	t.lock.Lock()
@@ -2132,6 +2195,8 @@ func (t *lookup) Add(tx *types.Transaction) {
 
 	t.slots += numSlots(tx)
 	slotsGauge.Update(int64(t.slots))
+	t.conditionalSlots += conditionalWeight(tx)
+	conditionalSlotsGauge.Update(int64(t.conditionalSlots))
 
 	t.txs[tx.Hash()] = tx
 	t.addAuthorities(tx)
@@ -2150,6 +2215,8 @@ func (t *lookup) Remove(hash common.Hash) {
 	t.removeAuthorities(tx)
 	t.slots -= numSlots(tx)
 	slotsGauge.Update(int64(t.slots))
+	t.conditionalSlots -= conditionalWeight(tx)
+	conditionalSlotsGauge.Update(int64(t.conditionalSlots))
 
 	delete(t.txs, hash)
 }
@@ -2160,6 +2227,7 @@ func (t *lookup) Clear() {
 	defer t.lock.Unlock()
 
 	t.slots = 0
+	t.conditionalSlots = 0
 	t.txs = make(map[common.Hash]*types.Transaction)
 	t.auths = make(map[common.Address][]common.Hash)
 }
@@ -2271,6 +2339,46 @@ func (pool *LegacyPool) Clear() {
 // authorizations from the specific address cached in the pool.
 func (pool *LegacyPool) HasPendingAuth(addr common.Address) bool {
 	return pool.all.hasAuth(addr)
+}
+
+// checkFiltered rejects a transaction if its sender, or the signer of any of
+// its SetCode authorizations, is in the filtered list. Authorities are checked
+// because an authorization can be relayed by any sender: without this, a
+// filtered account could attach code to itself through someone else's
+// transaction, after which calls into that code act as the filtered account.
+//
+// Any recoverable signer counts, including revocations and tuples that would
+// be skipped at execution for a wrong chain ID or nonce. Validity at admission
+// is not validity at execution: an earlier tuple in the same list, or code
+// already delegated to the account, can move its nonce so a tuple that looks
+// stale here applies once the block is built.
+func (pool *LegacyPool) checkFiltered(tx *types.Transaction) error {
+	from, err := types.Sender(pool.signer, tx)
+	if err != nil {
+		return err
+	}
+
+	if pool.isFiltered(from) {
+		filteredTxMeter.Mark(1)
+		log.Warn("Filtered transaction rejected", "hash", tx.Hash(), "from", from)
+		return ErrTxFiltered
+	}
+
+	// Skip authority recovery when nothing is filtered, as it costs an
+	// ecrecover per authorization.
+	if len(pool.filteredAddrs) == 0 {
+		return nil
+	}
+
+	for _, authority := range tx.SetCodeAuthorities() {
+		if pool.isFiltered(authority) {
+			filteredTxMeter.Mark(1)
+			log.Warn("Filtered transaction rejected", "hash", tx.Hash(), "from", from, "authority", authority)
+			return fmt.Errorf("%w: authority %s", ErrTxFiltered, authority)
+		}
+	}
+
+	return nil
 }
 
 // isFiltered checks if an address is in the filtered list.

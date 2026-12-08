@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"sync"
@@ -13,6 +14,28 @@ import (
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/stretchr/testify/require"
 )
+
+func waitCachedTask(t *testing.T, service *Service, hash common.Hash) TxTask {
+	t.Helper()
+
+	return waitCachedTaskWhere(t, service, hash, func(TxTask) bool { return true }, "expected task to be stored after processing")
+}
+
+func waitCachedTaskWhere(t *testing.T, service *Service, hash common.Hash, check func(TxTask) bool, msg string) TxTask {
+	t.Helper()
+
+	var task TxTask
+	require.Eventually(t, func() bool {
+		service.storeMu.RLock()
+		defer service.storeMu.RUnlock()
+
+		var exists bool
+		task, exists = service.store[hash]
+		return exists && check(task)
+	}, 2*time.Second, 10*time.Millisecond, msg)
+
+	return task
+}
 
 func TestNewService(t *testing.T) {
 	t.Parallel()
@@ -94,6 +117,51 @@ func TestSubmitTransactionForPreconf(t *testing.T) {
 		service.storeMu.RUnlock()
 		require.True(t, exists, "expected task to be stored after processing")
 		require.True(t, task.preconfirmed, "expected task to be preconfirmed")
+	})
+
+	t.Run("wait for producer submission", func(t *testing.T) {
+		for _, server := range rpcServers {
+			server.setHandleSendPreconfTx(func(w http.ResponseWriter, id int, params json.RawMessage) {
+				time.Sleep(20 * time.Millisecond)
+				defaultHandleSendPreconfTx(w, id, params)
+			})
+		}
+		defer func() {
+			for _, server := range rpcServers {
+				server.setHandleSendPreconfTx(defaultHandleSendPreconfTx)
+			}
+		}()
+
+		service := NewService(urls, nil)
+		defer service.close()
+
+		tx := types.NewTransaction(1, common.Address{}, nil, 0, nil, nil)
+		started := time.Now()
+		err := service.SubmitTransactionForPreconfSync(context.Background(), tx)
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, time.Since(started), 20*time.Millisecond)
+	})
+
+	t.Run("stop waiting when context closes", func(t *testing.T) {
+		for _, server := range rpcServers {
+			server.setHandleSendPreconfTx(func(w http.ResponseWriter, id int, params json.RawMessage) {
+				time.Sleep(100 * time.Millisecond)
+				defaultHandleSendPreconfTx(w, id, params)
+			})
+		}
+		defer func() {
+			for _, server := range rpcServers {
+				server.setHandleSendPreconfTx(defaultHandleSendPreconfTx)
+			}
+		}()
+
+		service := NewService(urls, nil)
+		defer service.close()
+
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+		defer cancel()
+		tx := types.NewTransaction(1, common.Address{}, nil, 0, nil, nil)
+		require.ErrorIs(t, service.SubmitTransactionForPreconfSync(ctx, tx), context.DeadlineExceeded)
 	})
 
 	t.Run("queue invalid tx for preconf", func(t *testing.T) {
@@ -943,14 +1011,8 @@ func TestTaskCacheOverride(t *testing.T) {
 		err := service.SubmitTransactionForPreconf(tx)
 		require.NoError(t, err, "expected no error queuing task")
 
-		// Give some time to process
-		time.Sleep(100 * time.Millisecond)
-
 		// Ensure task was stored correctly
-		service.storeMu.RLock()
-		task, exists := service.store[tx.Hash()]
-		service.storeMu.RUnlock()
-		require.True(t, exists, "expected task to be stored after processing")
+		task := waitCachedTask(t, service, tx.Hash())
 		require.True(t, task.preconfirmed, "expected task to be preconfirmed")
 		require.NoError(t, task.err, "expected no error in task")
 
@@ -966,10 +1028,7 @@ func TestTaskCacheOverride(t *testing.T) {
 		service.updateTaskInCache(invalidTask)
 
 		// Verify that the original preconfirmed task remains unchanged
-		service.storeMu.RLock()
-		task, exists = service.store[tx.Hash()]
-		service.storeMu.RUnlock()
-		require.True(t, exists, "expected task to still exist in cache")
+		task = waitCachedTask(t, service, tx.Hash())
 		require.True(t, task.preconfirmed, "expected preconfirmed status to remain true")
 		require.NoError(t, task.err, "expected error to remain nil")
 	})
@@ -985,14 +1044,8 @@ func TestTaskCacheOverride(t *testing.T) {
 		err := service.SubmitTransactionForPreconf(tx)
 		require.NoError(t, err, "expected no error queuing task")
 
-		// Give some time to process
-		time.Sleep(100 * time.Millisecond)
-
 		// Ensure task was stored correctly
-		service.storeMu.RLock()
-		task, exists := service.store[tx.Hash()]
-		service.storeMu.RUnlock()
-		require.True(t, exists, "expected task to be stored after processing")
+		task := waitCachedTask(t, service, tx.Hash())
 		require.False(t, task.preconfirmed, "expected task to not be preconfirmed")
 		require.ErrorIs(t, task.err, errPreconfValidationFailed, "expected errPreconfValidationFailed in task")
 
@@ -1002,10 +1055,7 @@ func TestTaskCacheOverride(t *testing.T) {
 		require.NoError(t, err, "expected no error from CheckTxPreconfStatus")
 
 		// Ensure the underlying task was updated to preconfirmed
-		service.storeMu.RLock()
-		task, exists = service.store[tx.Hash()]
-		service.storeMu.RUnlock()
-		require.True(t, exists, "expected task to still exist in cache")
+		task = waitCachedTask(t, service, tx.Hash())
 		require.True(t, task.preconfirmed, "expected preconfirmed status to be updated to true")
 		require.NoError(t, task.err, "expected error to be updated to nil")
 
@@ -1018,10 +1068,7 @@ func TestTaskCacheOverride(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 
 		// Verify that the preconfirmed task remains unchanged
-		service.storeMu.RLock()
-		task, exists = service.store[tx.Hash()]
-		service.storeMu.RUnlock()
-		require.True(t, exists, "expected task to still exist in cache")
+		task = waitCachedTask(t, service, tx.Hash())
 		require.True(t, task.preconfirmed, "expected preconfirmed status to remain true")
 		require.NoError(t, task.err, "expected error to remain nil")
 
@@ -1041,10 +1088,7 @@ func TestTaskCacheOverride(t *testing.T) {
 		require.NoError(t, err, "expected no error from CheckTxPreconfStatus")
 
 		// Ensure task was stored correctly in cache
-		service.storeMu.RLock()
-		task, exists := service.store[tx.Hash()]
-		service.storeMu.RUnlock()
-		require.True(t, exists, "expected task to be stored after processing")
+		task := waitCachedTask(t, service, tx.Hash())
 		require.True(t, task.preconfirmed, "expected task to be preconfirmed")
 		require.NoError(t, task.err, "expected no error in task")
 
@@ -1060,10 +1104,7 @@ func TestTaskCacheOverride(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 
 		// Verify that the original preconfirmed task remains unchanged
-		service.storeMu.RLock()
-		task, exists = service.store[tx.Hash()]
-		service.storeMu.RUnlock()
-		require.True(t, exists, "expected task to still exist in cache")
+		task = waitCachedTask(t, service, tx.Hash())
 		require.True(t, task.preconfirmed, "expected preconfirmed status to remain true")
 		require.NoError(t, task.err, "expected error to remain nil")
 
@@ -1090,10 +1131,7 @@ func TestTaskCacheOverride(t *testing.T) {
 		require.Error(t, err, "expected an error from CheckTxPreconfStatus")
 
 		// Ensure task was stored correctly in cache
-		service.storeMu.RLock()
-		task, exists := service.store[tx.Hash()]
-		service.storeMu.RUnlock()
-		require.True(t, exists, "expected task to be stored after processing")
+		task := waitCachedTask(t, service, tx.Hash())
 		require.False(t, task.preconfirmed, "expected preconfirmed to be false")
 		require.Error(t, task.err, "expected an error in task")
 
@@ -1106,10 +1144,9 @@ func TestTaskCacheOverride(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 
 		// Verify that the underlying task is now updated
-		service.storeMu.RLock()
-		task, exists = service.store[tx.Hash()]
-		service.storeMu.RUnlock()
-		require.True(t, exists, "expected task to still exist in cache")
+		task = waitCachedTaskWhere(t, service, tx.Hash(), func(task TxTask) bool {
+			return task.preconfirmed && task.err == nil
+		}, "expected task to be updated after processing")
 		require.True(t, task.preconfirmed, "expected preconfirmed status to be true")
 		require.NoError(t, task.err, "expected no error for the task")
 

@@ -178,7 +178,7 @@ func NewServer(config *Config, opts ...serverOption) (*Server, error) {
 	}
 
 	// create the node/stack
-	nodeCfg, err := config.buildNode()
+	nodeCfg, err := config.buildNode(log.Root())
 	if err != nil {
 		return nil, err
 	}
@@ -295,6 +295,12 @@ func NewServer(config *Config, opts ...serverOption) (*Server, error) {
 	// debug tracing is enabled by default
 	stack.RegisterAPIs(tracers.APIs(srv.backend.APIBackend))
 	srv.tracerAPI = tracers.NewAPI(srv.backend.APIBackend)
+
+	// The Parity-compatible trace namespace is opt-in (rpc.enabletrace) because
+	// the methods are expensive; do not expose them unless explicitly enabled.
+	if config.JsonRPC.EnableTrace {
+		stack.RegisterAPIs(tracers.TraceAPIs(srv.backend.APIBackend))
+	}
 
 	// graphql is started from another place
 	if config.JsonRPC.Graphql.Enabled {

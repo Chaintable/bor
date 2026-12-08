@@ -100,6 +100,20 @@ func (mr *MockBackendMockRecorder) AccountManager() *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AccountManager", reflect.TypeOf((*MockBackend)(nil).AccountManager))
 }
 
+// BaseFee mocks base method.
+func (m *MockBackend) BaseFee(ctx context.Context) *big.Int {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "BaseFee", ctx)
+	ret0, _ := ret[0].(*big.Int)
+	return ret0
+}
+
+// BaseFee indicates an expected call of BaseFee.
+func (mr *MockBackendMockRecorder) BaseFee(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "BaseFee", reflect.TypeOf((*MockBackend)(nil).BaseFee), ctx)
+}
+
 // BlobBaseFee mocks base method.
 func (m *MockBackend) BlobBaseFee(ctx context.Context) *big.Int {
 	m.ctrl.T.Helper()
@@ -200,6 +214,20 @@ func (m *MockBackend) CheckPreconfStatus(hash common.Hash) (bool, error) {
 func (mr *MockBackendMockRecorder) CheckPreconfStatus(hash any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CheckPreconfStatus", reflect.TypeOf((*MockBackend)(nil).CheckPreconfStatus), hash)
+}
+
+// ConditionalTxsEnabled mocks base method.
+func (m *MockBackend) ConditionalTxsEnabled() bool {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ConditionalTxsEnabled")
+	ret0, _ := ret[0].(bool)
+	return ret0
+}
+
+// ConditionalTxsEnabled indicates an expected call of ConditionalTxsEnabled.
+func (mr *MockBackendMockRecorder) ConditionalTxsEnabled() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ConditionalTxsEnabled", reflect.TypeOf((*MockBackend)(nil).ConditionalTxsEnabled))
 }
 
 // CurrentBlock mocks base method.
@@ -436,17 +464,17 @@ func (mr *MockBackendMockRecorder) GetCanonicalTransaction(txHash any) *gomock.C
 }
 
 // GetEVM mocks base method.
-func (m *MockBackend) GetEVM(ctx context.Context, arg1 *state.StateDB, header *types.Header, vmConfig *vm.Config, blockCtx *vm.BlockContext) *vm.EVM {
+func (m *MockBackend) GetEVM(ctx context.Context, state *state.StateDB, header *types.Header, vmConfig *vm.Config, blockCtx *vm.BlockContext) *vm.EVM {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetEVM", ctx, arg1, header, vmConfig, blockCtx)
+	ret := m.ctrl.Call(m, "GetEVM", ctx, state, header, vmConfig, blockCtx)
 	ret0, _ := ret[0].(*vm.EVM)
 	return ret0
 }
 
 // GetEVM indicates an expected call of GetEVM.
-func (mr *MockBackendMockRecorder) GetEVM(ctx, arg1, header, vmConfig, blockCtx any) *gomock.Call {
+func (mr *MockBackendMockRecorder) GetEVM(ctx, state, header, vmConfig, blockCtx any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetEVM", reflect.TypeOf((*MockBackend)(nil).GetEVM), ctx, arg1, header, vmConfig, blockCtx)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetEVM", reflect.TypeOf((*MockBackend)(nil).GetEVM), ctx, state, header, vmConfig, blockCtx)
 }
 
 // GetFinalizedBlockNumber mocks base method.
@@ -951,6 +979,20 @@ func (m *MockBackend) RPCTxSyncDefaultTimeout() time.Duration {
 func (mr *MockBackendMockRecorder) RPCTxSyncDefaultTimeout() *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RPCTxSyncDefaultTimeout", reflect.TypeOf((*MockBackend)(nil).RPCTxSyncDefaultTimeout))
+}
+
+// RPCTxSyncMaxConcurrent mocks base method.
+func (m *MockBackend) RPCTxSyncMaxConcurrent() int {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RPCTxSyncMaxConcurrent")
+	ret0, _ := ret[0].(int)
+	return ret0
+}
+
+// RPCTxSyncMaxConcurrent indicates an expected call of RPCTxSyncMaxConcurrent.
+func (mr *MockBackendMockRecorder) RPCTxSyncMaxConcurrent() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RPCTxSyncMaxConcurrent", reflect.TypeOf((*MockBackend)(nil).RPCTxSyncMaxConcurrent))
 }
 
 // RPCTxSyncMaxTimeout mocks base method.

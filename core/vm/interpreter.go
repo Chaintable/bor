@@ -44,6 +44,18 @@ type Config struct {
 	StatelessSelfValidation bool // Generate execution witnesses and self-check against them (testing purpose)
 	EnableWitnessStats      bool // Whether trie access statistics collection is enabled
 	EnableEVMSwitchDispatch bool // Use switch-based fast path interpreter
+
+	// SharedJumpDestCache is a shared JumpDest analysis cache. When set,
+	// all EVMs using this config share codeBitmap results, avoiding redundant
+	// bytecode analysis across V2 workers and the prefetcher.
+	SharedJumpDestCache JumpDestCache
+	// Keccak256Cache is a shared, size-capped cache for SHA3 opcode results
+	// on 64-byte inputs (Solidity mapping slot lookups).
+	Keccak256Cache *Keccak256Cache
+	// EcrecoverCache is a shared, size-capped cache for ECRECOVER precompile
+	// results. The prefetcher populates it during warm-up; V2 workers hit
+	// it to avoid redundant CGo secp256k1 calls.
+	EcrecoverCache *EcrecoverCache
 }
 
 // ScopeContext contains the things that are per-call, such as stack and memory,

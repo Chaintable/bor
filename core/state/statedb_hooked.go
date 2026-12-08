@@ -157,6 +157,10 @@ func (s *hookedStateDB) AddPreimage(hash common.Hash, bytes []byte) {
 	s.inner.AddPreimage(hash, bytes)
 }
 
+func (s *hookedStateDB) RecordTransfer(sender, recipient common.Address, amount *uint256.Int) bool {
+	return s.inner.RecordTransfer(sender, recipient, amount)
+}
+
 func (s *hookedStateDB) Witness() *stateless.Witness {
 	return s.inner.Witness()
 }
@@ -311,4 +315,9 @@ func (s *hookedStateDB) Logs() []*types.Log {
 // Inner receives the underlying state db
 func (s *hookedStateDB) Inner() *StateDB {
 	return s.inner
+}
+
+// Hooks returns the tracing hooks this state emits to.
+func (s *hookedStateDB) Hooks() *tracing.Hooks {
+	return s.hooks
 }

@@ -189,6 +189,13 @@ type Message struct {
 
 // TransactionToMessage converts a transaction into a Message.
 func TransactionToMessage(tx *types.Transaction, s types.Signer, baseFee *big.Int) (*Message, error) {
+	msg := TransactionToMessageWithVerifiedSender(tx, common.Address{}, baseFee)
+	sender, err := types.Sender(s, tx)
+	msg.From = sender
+	return msg, err
+}
+
+func TransactionToMessageWithVerifiedSender(tx *types.Transaction, sender common.Address, baseFee *big.Int) *Message {
 	msg := &Message{
 		Nonce:                 tx.Nonce(),
 		GasLimit:              tx.Gas(),
@@ -204,6 +211,7 @@ func TransactionToMessage(tx *types.Transaction, s types.Signer, baseFee *big.In
 		SkipTransactionChecks: false,
 		BlobHashes:            tx.BlobHashes(),
 		BlobGasFeeCap:         tx.BlobGasFeeCap(),
+		From:                  sender,
 	}
 	// If baseFee provided, set gasPrice to effectiveGasPrice.
 	if baseFee != nil {
@@ -213,10 +221,7 @@ func TransactionToMessage(tx *types.Transaction, s types.Signer, baseFee *big.In
 		}
 	}
 
-	var err error
-	msg.From, err = types.Sender(s, tx)
-
-	return msg, err
+	return msg
 }
 
 // ApplyMessage computes the new state by applying the given message
@@ -229,6 +234,15 @@ func TransactionToMessage(tx *types.Transaction, s types.Signer, baseFee *big.In
 func ApplyMessage(evm *vm.EVM, msg *Message, gp *GasPool) (*ExecutionResult, error) {
 	evm.SetTxContext(NewEVMTxContext(msg))
 	return newStateTransition(evm, msg, gp).execute()
+}
+
+// ApplyMessageNoFeeLog applies the message with inline fee burn/tip but skips
+// the fee transfer log and coinbase balance read. This eliminates the O(N)
+// coinbase ReadDelta that serializes parallel execution.
+func ApplyMessageNoFeeLog(evm *vm.EVM, msg *Message, gp *GasPool) (*ExecutionResult, error) {
+	st := newStateTransition(evm, msg, gp)
+	st.noFeeLog = true
+	return st.execute()
 }
 
 func ApplyMessageNoFeeBurnOrTip(evm *vm.EVM, msg Message, gp *GasPool) (*ExecutionResult, error) {
@@ -272,6 +286,7 @@ type stateTransition struct {
 	// ExecutionResult, which caller can use the values to update the balance of burner and coinbase account.
 	// This is useful during parallel state transition, where the common account read/write should be minimized.
 	noFeeBurnAndTip bool
+	noFeeLog        bool // If true, skip fee transfer log and coinbase balance read (for parallel execution)
 }
 
 // newStateTransition initialises and returns a new state transition object.
@@ -418,19 +433,8 @@ func (st *stateTransition) preCheck() error {
 		}
 	}
 
-	if st.evm.ChainConfig().IsCancun(st.evm.Context.BlockNumber) {
-		if st.blobGasUsed() > 0 {
-			// Skip the checks if gas fields are zero and blobBaseFee was explicitly disabled (eth_call)
-			skipCheck := st.evm.Config.NoBaseFee && msg.BlobGasFeeCap.BitLen() == 0
-			if !skipCheck {
-				// This will panic if blobBaseFee is nil, but blobBaseFee presence
-				// is verified as part of header validation.
-				if msg.BlobGasFeeCap.Cmp(st.evm.Context.BlobBaseFee) < 0 {
-					return fmt.Errorf("%w: address %v blobGasFeeCap: %v, blobBaseFee: %v", ErrBlobFeeCapTooLow,
-						msg.From.Hex(), msg.BlobGasFeeCap, st.evm.Context.BlobBaseFee)
-				}
-			}
-		}
+	if err := st.checkBlobFeeCap(); err != nil {
+		return err
 	}
 	// Check that EIP-7702 authorization list signatures are well formed.
 	if msg.SetCodeAuthorizations != nil {
@@ -442,6 +446,28 @@ func (st *stateTransition) preCheck() error {
 		}
 	}
 	return st.buyGas()
+}
+
+func (st *stateTransition) checkBlobFeeCap() error {
+	msg := st.msg
+	if !st.evm.ChainConfig().IsCancun(st.evm.Context.BlockNumber) || st.blobGasUsed() == 0 {
+		return nil
+	}
+	// Bor activates Cancun without a blob schedule, so BlobBaseFee is nil and
+	// blob transactions cannot be priced. This runs before the NoBaseFee skip
+	// because buyGas still multiplies by BlobBaseFee.
+	if st.evm.Context.BlobBaseFee == nil {
+		return fmt.Errorf("%w: address %v", ErrNoBlobBaseFee, msg.From.Hex())
+	}
+	// Skip the checks if gas fields are zero and blobBaseFee was explicitly disabled (eth_call)
+	if st.evm.Config.NoBaseFee && msg.BlobGasFeeCap.BitLen() == 0 {
+		return nil
+	}
+	if msg.BlobGasFeeCap.Cmp(st.evm.Context.BlobBaseFee) < 0 {
+		return fmt.Errorf("%w: address %v blobGasFeeCap: %v, blobBaseFee: %v", ErrBlobFeeCapTooLow,
+			msg.From.Hex(), msg.BlobGasFeeCap, st.evm.Context.BlobBaseFee)
+	}
+	return nil
 }
 
 // execute will transition the state by applying the current message and
@@ -458,8 +484,7 @@ func (st *stateTransition) execute() (*ExecutionResult, error) {
 	input1 := st.state.GetBalance(st.msg.From)
 
 	var input2 *uint256.Int
-
-	if !st.noFeeBurnAndTip {
+	if !st.noFeeBurnAndTip && !st.noFeeLog {
 		input2 = st.state.GetBalance(st.evm.Context.Coinbase)
 	}
 	// First check this message satisfies all consensus rules before
@@ -608,15 +633,21 @@ func (st *stateTransition) execute() (*ExecutionResult, error) {
 	amount := new(big.Int).Mul(new(big.Int).SetUint64(st.gasUsed()), effectiveTip)
 
 	var burnAmount *big.Int
-
 	var burntContractAddress common.Address
 
 	if rules.IsLondon {
-		burntContractAddress = common.HexToAddress(st.evm.ChainConfig().Bor.CalculateBurntContract(st.evm.Context.BlockNumber.Uint64()))
-		burnAmount = new(big.Int).Mul(new(big.Int).SetUint64(st.gasUsed()), st.evm.Context.BaseFee)
-
-		if !st.noFeeBurnAndTip {
-			st.state.AddBalance(burntContractAddress, cmath.BigIntToUint256Int(burnAmount), tracing.BalanceChangeTransfer)
+		// Bor-specific behavior: redirect the burned base fee to a configured
+		// "burnt contract" (a dead address on bor mainnet/amoy). On non-Bor
+		// chain configs (Bor == nil), no credit happens — the base fee is
+		// implicitly burned the upstream go-ethereum way, matching Ethereum
+		// mainnet semantics. Without the nil-guard, Ethereum-spec test
+		// fixtures with Bor == nil panic here.
+		if bor := st.evm.ChainConfig().Bor; bor != nil {
+			burntContractAddress = common.HexToAddress(bor.CalculateBurntContract(st.evm.Context.BlockNumber.Uint64()))
+			burnAmount = new(big.Int).Mul(new(big.Int).SetUint64(st.gasUsed()), st.evm.Context.BaseFee)
+			if !st.noFeeBurnAndTip {
+				st.state.AddBalance(burntContractAddress, cmath.BigIntToUint256Int(burnAmount), tracing.BalanceChangeTransfer)
+			}
 		}
 	}
 
@@ -628,23 +659,27 @@ func (st *stateTransition) execute() (*ExecutionResult, error) {
 			st.evm.AccessEvents.AddAccount(st.evm.Context.Coinbase, true, math.MaxUint64)
 		}
 
-		output1 := new(big.Int).SetBytes(input1.Bytes())
-		output2 := new(big.Int).SetBytes(input2.Bytes())
+		if !st.noFeeLog && st.evm.ChainConfig().Bor != nil {
+			// Bor-specific fee transfer log; non-Bor chains (Ethereum spec)
+			// don't emit it.
+			output1 := new(big.Int).SetBytes(input1.Bytes())
+			output2 := new(big.Int).SetBytes(input2.Bytes())
 
-		// Deprecating transfer log and will be removed in future fork. PLEASE DO NOT USE this transfer log going forward. Parameters won't get updated as expected going forward with EIP1559
-		// add transfer log
-		AddFeeTransferLog(
-			st.state,
+			// Deprecating transfer log and will be removed in future fork. PLEASE DO NOT USE this transfer log going forward. Parameters won't get updated as expected going forward with EIP1559
+			// add transfer log
+			AddFeeTransferLog(
+				st.state,
 
-			msg.From,
-			st.evm.Context.Coinbase,
+				msg.From,
+				st.evm.Context.Coinbase,
 
-			amount,
-			input1.ToBig(),
-			input2.ToBig(),
-			output1.Sub(output1, amount),
-			output2.Add(output2, amount),
-		)
+				amount,
+				input1.ToBig(),
+				input2.ToBig(),
+				output1.Sub(output1, amount),
+				output2.Add(output2, amount),
+			)
+		}
 	}
 
 	return &ExecutionResult{
