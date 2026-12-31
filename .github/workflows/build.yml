@@ -15,7 +15,8 @@ env:
 jobs:
   build:
     name: build-${{ matrix.arch }}
-    strategy:
+    if: github.event_name == 'pull_request'
+    strategy: &platforms
       fail-fast: false
       matrix:
         include:
@@ -28,9 +29,9 @@ jobs:
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
-      id-token: write
     steps:
-      - name: Free disk space
+      - &free-space
+        name: Free disk space
         uses: jlumbroso/free-disk-space@cf1e78c50ca91e757bab3edc229027eebfc07871 # main
         with:
           tool-cache: true
@@ -40,19 +41,57 @@ jobs:
           large-packages: false
           swap-storage: false
 
-      - name: Checkout
+      - &checkout
+        name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
-      - name: Set revision
+      - &revision
+        name: Set revision
         run: echo "REVISION=$(git rev-parse --short=8 HEAD)" >> $GITHUB_ENV
 
-      - name: Set up Buildx
+      - &buildx
+        name: Set up Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Build image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: ${{ env.DOCKERFILE }}
+          platforms: ${{ matrix.platform }}
+          push: false
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.REVISION }}-${{ matrix.arch }}
+          cache-from: type=gha,scope=build-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=build-${{ matrix.arch }}
+          provenance: false
+          sbom: false
+
+  publish:
+    name: publish-${{ matrix.arch }}
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    strategy: *platforms
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - *free-space
+      - *checkout
+      - *revision
+      - *buildx
+
+      - name: Check publishing role
+        if: vars.AWS_ROLE_TO_ASSUME == ''
+        run: |
+          echo "::error::Set the AWS_ROLE_TO_ASSUME repository variable before publishing"
+          exit 1
 
       - name: Configure AWS credentials (OIDC)
         uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
         with:
-          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          role-to-assume: ${{ vars.AWS_ROLE_TO_ASSUME }}
           aws-region: us-east-1
 
       - name: Login to Public ECR
@@ -75,7 +114,7 @@ jobs:
 
   manifest:
     name: merge-manifest
-    needs: build
+    needs: publish
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -83,6 +122,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Set revision
         run: echo "REVISION=$(git rev-parse --short=8 HEAD)" >> $GITHUB_ENV
@@ -93,7 +134,7 @@ jobs:
       - name: Configure AWS credentials (OIDC)
         uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
         with:
-          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          role-to-assume: ${{ vars.AWS_ROLE_TO_ASSUME }}
           aws-region: us-east-1
 
       - name: Login to Public ECR
